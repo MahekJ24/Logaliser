@@ -1,0 +1,18 @@
+2026-05-18T14:02:00Z INFO checkout-api deployed release v2.8.1
+2026-05-18T14:02:03Z INFO health check passed
+2026-05-18T14:02:09Z INFO POST /orders 201 in 83ms
+2026-05-18T14:02:10Z INFO POST /orders 201 in 97ms
+2026-05-18T14:02:17Z INFO POST /orders 201 in 151ms
+2026-05-18T14:02:22Z WARN Database connection pool at 95% capacity
+2026-05-18T14:02:28Z WARN Connection acquisition took 750ms
+2026-05-18T14:02:33Z ERROR Database connection pool exhausted
+2026-05-18T14:02:35Z ERROR POST /orders 503 in 5012ms
+2026-05-18T14:02:38Z WARN Retrying checkout after 800ms
+2026-05-18T14:02:45Z ERROR Database connection pool exhausted
+2026-05-18T14:02:51Z ERROR POST /orders 503 in 5028ms
+2026-05-18T14:02:53Z ERROR Database connection pool exhausted
+2026-05-18T14:03:02Z ERROR POST /orders 503 in 5010ms
+2026-05-18T14:03:08Z WARN Retrying checkout after 1600ms
+2026-05-18T14:03:19Z INFO Scaling checkout workers down to 4
+2026-05-18T14:03:28Z INFO Database pool utilization at 65%
+2026-05-18T14:03:36Z INFO POST /orders 201 in 128ms

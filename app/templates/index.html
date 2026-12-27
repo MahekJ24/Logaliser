@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Logaliser · Investigation</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+{% macro icon(path) %}<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{path}}"/></svg>{% endmacro %}
+<header><div class="wrap nav">
+<a href="/" class="brand">{{icon('M2 12h5l3-9 4 18 3-9h5')}}Logaliser</a>
+<button id="history" class="plain">{{icon('M3 4v6h6 M3 10a9 9 0 1 1 2 8 M12 7v5l3 2')}}History</button>
+<button id="new">{{icon('M12 5v14M5 12h14')}}New investigation</button>
+</div></header>
+<main class="wrap">
+<div class="eyebrow"><span class="dot"></span>{{ 'Saved report · ' ~ key[:8] if key else 'Sample report · checkout-api' }}</div>
+<div class="heading"><h1>{{ 'Investigation report' if key else 'Checkout service disruption' }}</h1>
+{% if key %}<div class="actions"><a href="/api/reports/{{key}}" download="logaliser-{{key[:8]}}.json">Export JSON ↓</a><button class="plain" id="delete" data-id="{{key}}">Delete</button></div>{% endif %}
+</div>
+<div class="sub">
+{{ 'Hosted inference allowed' if report.allow_hosted else 'Local only' }} <b>·</b>
+{{ 'Gateway fallback enabled' if report.allow_fallback else 'Fallback off' }} <b>·</b>
+{{ a.evidence|length }} sampled events <b>·</b> {{a.masked}} lines flagged for masking
+</div>
+<section class="metrics card">
+{% for name,value,kind in [('Events',a.events|length,''),('Errors',a.levels.get('ERROR',0),'ERROR'),('Warnings',a.levels.get('WARN',0),'WARN'),('Patterns',a.patterns,'')] %}
+<div><small>{{name}}</small><strong class="{{kind}}">{{value}}</strong></div>
+{% endfor %}
+<div class="activity"><small>Event sequence</small>
+<svg viewBox="0 0 240 36" role="img" aria-label="First 60 events in file order">
+{% set n=[60,a.events|length]|min %}
+{% for e in a.events[:60] %}{% set h={'ERROR':34,'WARN':23}.get(e.level,12) %}
+<rect x="{{loop.index0*240/n}}" y="{{36-h}}" width="{{[240/n-2,14]|min}}" height="{{h}}" rx="2" class="{{e.level}}"><title>{{ e.id }} · {{ e.level }}</title></rect>{% endfor %}
+</svg></div></section>
+{% set multi=report.results|length > 1 %}
+<div class="section"><h2>{{'Inference comparison' if multi else 'Investigation'}}</h2><span>{{ report.results|length }} {{'routes' if multi else 'route'}}</span></div>
+<section class="findings {{'multi' if multi}}">
+{% for r in report.results %}
+{% set f=r.finding %}
+<article class="card">
+<div class="line"><span class="route">{{icon('M4 7h16v10H4z M8 11h1 M8 14h5')}}{{labels[r.route]}}{% if r.route!='mock' %} · {{r.model}}{% endif %}</span>
+{% if f and r.provider!='mock' %}<span class="badge {{ f.severity }}">{{f.severity}} severity</span>{% endif %}</div>
+{% if r.error %}<h3>Investigation incomplete</h3><p>{{r.error}}</p>
+{% elif r.provider=='mock' %}<h3>Gateway schema check passed</h3><p>The mock returned valid fields and evidence IDs. It does not interpret log content.</p>
+{% else %}
+<h3>{{f.category|capitalize}} {{ 'signal' if r.route=='mock' else 'hypothesis' }}</h3>
+<p>{{ f.hypothesis }}</p>
+<div class="details"><div><small>Next check</small>{{f.next_check}}</div><div><small>Missing evidence</small>{{f.missing}}</div></div>
+<div class="citations">Evidence {% for id in [f.evidence_id,f.related_id]|unique %}<a href="#{{id}}">{{id}} ↘</a>{% endfor %}</div>
+{% endif %}
+{% if r.route!='mock' %}
+<footer>{{r.latency_ms}} ms · {{ r.input_tokens if r.input_tokens is not none else '—' }} in / {{ r.output_tokens if r.output_tokens is not none else '—' }} out · {{ '$%.7f'|format(r.estimated_usd) if r.estimated_usd is not none else 'Cost unavailable' }}
+{% if r.request_id %}<br>Request {{r.request_id}}{% endif %}</footer>{% endif %}
+</article>
+{% endfor %}
+</section>
+<div class="section"><h2>Event log</h2><span id="total">{{a.events|length}} events</span></div>
+<section class="card viewer">
+<div class="filters">
+<select id="level" aria-label="Filter by severity"><option value="">All levels</option>{% for level in a.levels %}<option>{{ level }}</option>{% endfor %}</select>
+<label><input type="checkbox" id="sampled"> Sampled only</label>
+<input type="search" id="search" placeholder="Search events…" aria-label="Search events">
+</div>
+<div class="table">
+<table><thead><tr><th>Line</th><th>Time</th><th>Level</th><th>Message</th><th title="Matching pattern count">Count</th></tr></thead>
+<tbody>{% for e in a.events %}
+<tr id="{{e.id}}" data-level="{{e.level}}" data-sampled="{{ 1 if e.id in a.evidence else 0 }}">
+<td>{{e.id}}</td><td title="{{e.time}}">{{ e.time[11:19] if 'T' in e.time else e.time or '—' }}</td>
+<td><span class="badge {{e.level}}">{{e.level}}</span></td><td>{{e.message}}</td><td>{{e.count}}×</td>
+</tr>{% endfor %}</tbody></table>
+</div></section>
+<p class="note">Events follow file order. Count shows matching patterns across the full input. Check the evidence before acting on a finding.</p>
+</main>
+<dialog id="past"><div class="line"><h2>History</h2><button class="close plain" aria-label="Close">×</button></div>
+<a class="saved" href="/">Checkout service disruption <small>Sample report</small></a>
+{% for row in recent %}<a class="saved" href="/reports/{{row.id}}">{{row.title}} <small>{{row.created}} UTC · {{row.id[:8]}}</small></a>
+{% else %}<p>New investigations will appear here.</p>{% endfor %}
+{% if recent|length==20 %}<button id="more" class="plain">Load more</button>{% endif %}</dialog>
+<dialog id="editor">
+<div class="line"><h2>New investigation</h2><button class="close plain" aria-label="Close">×</button></div>
+<form id="job">
+<div class="line"><label class="upload">Choose file<input id="file" type="file" accept=".txt,.log,.jsonl"></label>
+<button type="button" id="example" class="plain">Use sample</button></div>
+<textarea id="logs" required aria-label="Log input" placeholder="Paste text or JSON lines here…"></textarea>
+<template id="exampleData">{{demo}}</template>
+<p class="note">Up to 256 KiB, 2,000 lines, 4,096 characters per line. Remove secrets first. Parsed events and results are saved in local SQLite.</p>
+<h3>Inference routes</h3>
+<p class="note">Choose up to three to compare. Configure missing routes in .env and restart.</p>
+<div class="routes">{% for name,label in labels.items() %}
+<label><input type="checkbox" name="route" value="{{name}}" {{'checked' if name==default}} {{'disabled data-unavailable' if name not in options}}> {{label}}
+{% if name in options and name!='mock' %}<small>{{options[name].model}}</small>{% endif %}</label>{% endfor %}</div>
+<label id="fallbackRow"><input type="checkbox" id="fallback"> Allow gateway fallback within policy</label>
+<label id="hostedRow"><input type="checkbox" id="hosted"> Allow hosted processing of sampled events for this run</label>
+<button type="button" class="plain" id="preview">Preview sampled data ↓</button>
+<pre id="sample" hidden></pre>
+<p role="alert" id="error"></p>
+<button id="run">Run investigation →</button>
+</form></dialog>
+</body>
+</html>
