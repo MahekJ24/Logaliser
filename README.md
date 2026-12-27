@@ -1,1 +1,65 @@
 # Logaliser
+
+Logaliser is a self-hosted workbench for investigating application failures. Paste a log excerpt, inspect recurring errors and follow a hypothesis back to the lines that support it. Run the same evidence through a local model, an LLM gateway or a hosted model to compare their findings side by side.
+
+![Logaliser showing a synthetic checkout outage with a database signal, evidence links and a searchable event log](docs/dashboard.png)
+
+## Try it in two minutes
+
+Use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/). Run these commands from the checkout containing `pyproject.toml`.
+
+```sh
+uv sync --locked
+uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Open [localhost:8000](http://localhost:8000). The sample works offline after installation. No API key, external database or model download is required.
+
+1. Open **New investigation**, click **Use sample** and select **Offline rules**.
+2. Preview the sampled data. Logaliser selects ten distinct patterns from the [18-line checkout incident](examples/checkout.txt).
+3. Run the investigation. The input contains six errors and four warnings. Click **L13** to inspect the exhausted connection pool and **L6** to see the earlier capacity warning.
+4. Search for `exhausted` to find all three occurrences. Reopen the report from **History**, export JSON or delete it.
+
+The warning and subsequent failures suggest a useful next check. They cannot establish whether the deployment, traffic or a leak caused the problem.
+
+### Docker demo
+
+```sh
+docker compose up --build
+```
+
+The included Compose service exposes the same loopback URL, uses a named SQLite volume and runs the offline route. `docker compose down` preserves history. The container does not receive the host's `.env`. Use the Python launch above for a gateway or Ollama running on the host.
+
+## Connect a model
+
+Copy `.env.example` to `.env` if you do not already have one. Uncomment the desired settings, enter your own values and restart. Keep credentials on the server.
+
+| Route | Server settings | Purpose |
+| --- | --- | --- |
+| Offline rules | None | Reproducible keyword baseline, no LLM |
+| LLM Gateway | `GATEWAY_API_KEY` and `GATEWAY_MODEL` | Authenticated structured requests and traceable request IDs |
+| Ollama | `OLLAMA_MODEL` | Direct inference with a trusted local daemon |
+| Gemini | `GEMINI_MODEL` and `GEMINI_API_KEY` | Direct hosted structured generation |
+| OpenAI | `OPENAI_MODEL` and `OPENAI_API_KEY` | Direct hosted chat completions |
+
+Choose up to three routes per investigation. The UI preselects the gateway when configured. Each route receives the same sample. Compare the finding, evidence, latency, reported tokens and optional estimated costs. Failed routes retain an error alongside the successful results.
+
+**Privacy defaults.** Hosted processing and gateway fallback each require an explicit choice. Remove sensitive data before submission. Masking is best effort. The app stores parsed events locally in plaintext and has no login. Keep it on a trusted single-user machine.
+
+## Documentation
+
+- [Gateway walkthrough and native providers](docs/providers.md) covers the first request, consent, mock behaviour and troubleshooting.
+- [API reference](docs/api.md) includes runnable examples, limits and error handling.
+- [Architecture and data handling](docs/architecture.md) describes parsing, inference boundaries, persistence and limitations.
+- [Evaluation and development](docs/evaluation.md) explains scoring, CI and the next engineering milestones.
+
+## Development checks
+
+```sh
+uv run ruff format --check
+uv run ruff check
+uv run pytest -q --cov=app --cov-fail-under=85
+uv run python -m evaluations.run
+```
+
+The offline checks require no credentials. The synthetic suite measures regression on known examples. Evaluate real model quality separately with independently labelled incidents.
