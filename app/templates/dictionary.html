@@ -1,0 +1,17 @@
+<dialog id="dictionary" aria-labelledby="dictionaryTitle">
+  <div class="line"><h2 id="dictionaryTitle">Offline knowledge base</h2><button class="close plain" aria-label="Close knowledge base">×</button></div>
+  <p class="note">Current version {{ kb.version }} · {{ kb.rules|length }} rules. Search for a category, keyword or failure pattern.</p>
+  <input type="search" id="term" aria-label="Search knowledge base" placeholder="Try quota, JWT or timeout">
+  <div id="rules">
+    {% for name,rule in kb.rules.items() %}
+    <details class="ranked">
+      <summary>{{rule.title}} <span class="summary">{{rule.category}} · weight {{rule.weight}}</span></summary>
+      <p>{{rule.observation}} {{rule.check}}</p>
+      {% for label,words in [('Keywords',rule.terms),('Suffixes',rule.suffixes),('Strong evidence',rule.primary),('Requires one of',rule.requires),('Exclude',rule.exclude),('Supporting clues',rule.support),('Diagnostic clues',rule.diagnostic),('Recovery',rule.recovery)] %}
+      {% if words %}<div class="lexicon"><small>{{label}}</small>{{words|join(' · ')}}</div>{% endif %}
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </div>
+  <p id="noRules" hidden>No matching rule.</p>
+</dialog>

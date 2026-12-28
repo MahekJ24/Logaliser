@@ -1,0 +1,134 @@
+# Literal terms, not regular expressions. Larger weights mean more specific evidence.
+version = "3.0.0"
+
+[rules.pool]
+category = "database"
+title = "Database connection pressure"
+weight = 10
+high_impact = true
+terms = ["connection pool exhausted", "connection pool is exhausted", "pool exhaustion", "connection pool timeout", "pool limit reached", "too many connections", "connection acquisition timeout", "timeout acquiring a connection"]
+primary_title = "Database connection pool exhaustion"
+primary_summary = "connection pool exhaustion"
+diagnostic = ["unreleased database connections", "unreleased connections", "connection leak", "leaked connections"]
+diagnostic_note = "Unreleased connections suggest a possible leak or long-running work. The logs alone cannot distinguish them."
+primary = ["connection pool exhausted", "connection pool is exhausted", "pool exhaustion"]
+support = ["connection pool utilization", "pool at", "slow sql query", "waiting for available database connection"]
+recovery = ["connection pool recovered", "connection pool restored"]
+observation = "Database connections appear to have run out or taken too long to acquire."
+check = "Inspect long-held connections, slow queries and release paths, including failed transactions."
+missing = "Per-connection hold times, release traces and concurrent demand"
+
+[rules.database]
+category = "database"
+title = "Database operation issue"
+weight = 4
+terms = ["database", "postgres", "postgresql", "mysql", "sqlite", "sqlite3", "sqlstate", "sql query", "deadlock detected", "connection pool", "ora-00060"]
+requires = ["unavailable", "offline", "failed", "refused", "slower", "slow", "locked", "deadlock", "exhausted", "sqlstate", "ora-00060", "timeout", "timed out", "lost", "error", "too many connections", "unreachable", "down", "failure", "corrupt", "does not exist"]
+recovery = ["database reconnected", "database connectivity restored"]
+observation = "A database operation reported a failure or delay."
+check = "Inspect the database error code and the affected operation before changing pool limits."
+missing = "Query plan, lock waits and server-side error details"
+
+[rules.storage]
+category = "capacity"
+title = "Storage capacity exhausted"
+weight = 10
+high_impact = true
+terms = ["no space left", "enospc", "disk full", "disk is full", "disk quota exceeded", "edquot", "out of disk space", "insufficient disk space", "filesystem full", "volume full", "inode limit reached"]
+recovery = ["disk space recovered", "disk space restored", "quota restored"]
+observation = "A write or allocation hit a storage or quota limit."
+check = "Check free blocks, inodes and the writer’s quota on the affected mount."
+missing = "Filesystem utilization, inode counts and quota limits"
+
+[rules.memory]
+category = "capacity"
+title = "Memory pressure"
+weight = 9
+high_impact = true
+terms = ["out of memory", "outofmemoryerror", "memoryerror", "oomkill", "oomkilled", "oom-kill", "memory limit", "cannot allocate memory", "heap exhausted"]
+exclude = ["limit increased", "limit configured", "limit set", "limit disabled", "within memory limit"]
+recovery = ["memory pressure resolved", "memory utilization normalized"]
+observation = "A process reported memory pressure or an allocation failure."
+check = "Compare peak resident memory and heap use with process and container limits."
+missing = "Memory profile and process termination details"
+
+[rules.descriptors]
+category = "capacity"
+title = "File descriptor limit"
+weight = 10
+high_impact = true
+terms = ["too many open files", "emfile", "enfile", "file descriptor limit reached"]
+observation = "The process may have exhausted available file descriptors."
+check = "Count open files and sockets by process and compare with the configured limit."
+missing = "Descriptor counts and growth over time"
+
+[rules.dns]
+category = "network"
+title = "Name resolution failure"
+weight = 9
+terms = ["dns resolution failed", "dns lookup failed", "dns failure", "dns lookup failure", "dns error", "dns timeout", "enotfound", "eai_again", "name or service not known", "temporary failure in name resolution", "could not resolve host", "nxdomain", "unknownhostexception"]
+recovery = ["dns resolution restored", "dns lookup succeeded"]
+observation = "A hostname could not be resolved reliably."
+check = "Verify the hostname and test resolution from the affected service."
+missing = "Resolver response and DNS records at the time of failure"
+
+[rules.connection]
+category = "network"
+title = "Dependency connection failure"
+weight = 8
+terms = ["connection refused", "connection reset", "unreachable", "econnreset", "econnrefused", "broken pipe", "network is down", "no route to host", "socket hang up", "enetunreach"]
+recovery = ["connection restored", "network recovered"]
+observation = "A connection to a dependency failed or closed unexpectedly."
+check = "Check the destination listener, network path and peer restart history."
+missing = "Peer health and network telemetry"
+
+[rules.timeout]
+category = "network"
+title = "Request timeout"
+weight = 3
+terms = ["timeout", "timed out", "etimedout", "deadline exceeded", "readtimeout", "connecttimeout"]
+exclude = ["timeout setting", "timeout configured", "timeout increased", "timeout value"]
+observation = "An operation exceeded its deadline. The dependency may be slow or unreachable."
+check = "Compare client deadlines with upstream response times and queue delay."
+missing = "Upstream timings and request traces"
+
+[rules.authentication]
+category = "authentication"
+title = "Credential or access rejection"
+weight = 9
+terms = ["authentication failed", "authentication failure", "access denied", "unauthorized", "forbidden", "invalid token", "token expired", "expired token", "jwt expired", "jwt has expired", "expired jwt", "invalid jwt signature", "credentials expired", "expired credentials", "invalid credentials", "login denied", "login failed", "invalid password", "invalid api key", "invalid signature", "401 unauthorized"]
+recovery = ["login succeeded", "authentication succeeded", "token refreshed successfully"]
+observation = "An identity or access check rejected a request."
+check = "Review expiry, issuer, clock skew and permissions without exposing credentials."
+missing = "Identity audit events and the expected access policy"
+
+[rules.exception]
+category = "application"
+title = "Application exception"
+weight = 7
+terms = ["exception", "traceback", "typeerror", "valueerror", "keyerror", "assertionerror", "zerodivisionerror", "indexerror", "attributeerror", "runtimeerror", "referenceerror", "syntaxerror", "panic", "segmentation fault", "unhandled promise rejection"]
+suffixes = ["exception"]
+exclude = ["exception-report", "exception report", "exception handling"]
+observation = "Application code raised an exception or terminated unexpectedly."
+check = "Inspect the failing stack frame, input validation and recent changes."
+missing = "Full stack trace, failing inputs and build identifier"
+
+[rules.tls]
+category = "network"
+title = "TLS handshake failure"
+weight = 9
+terms = ["certificate verify failed", "certificate_verify_failed", "certificate has expired", "tls handshake failed", "ssl handshake failed", "unknown certificate authority", "self-signed certificate", "certificate signed by unknown authority"]
+recovery = ["tls handshake succeeded"]
+observation = "A connection failed during certificate verification or negotiation."
+check = "Check certificate expiry, hostname, system time and the deployed trust chain."
+missing = "Certificate chain and client trust store version"
+
+[rules.quota]
+category = "capacity"
+title = "Request or quota limit"
+weight = 8
+terms = ["rate limit exceeded", "rate_limit_exceeded", "insufficient_quota", "quota exhausted", "too many requests", "resource_exhausted", "429 rate limited"]
+recovery = ["rate limit lifted", "quota restored"]
+observation = "A dependency reported a traffic or usage limit."
+check = "Compare request volume, retry timing and remaining quota for this client."
+missing = "Limit window, retry interval and usage counters"

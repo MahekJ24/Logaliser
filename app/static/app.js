@@ -28,7 +28,7 @@ function filter() {
 }
 
 for (const input of [level, sampled, search]) input.oninput = filter;
-for (const link of document.querySelectorAll(".citations a")) {
+for (const link of document.querySelectorAll('article a[href^="#L"]')) {
   link.onclick = () => {
     level.value = search.value = "";
     sampled.checked = false;
@@ -36,6 +36,15 @@ for (const link of document.querySelectorAll(".citations a")) {
     byId(link.hash.slice(1)).scrollIntoView({ block: "center" });
   };
 }
+byId("browse").onclick = () => byId("dictionary").showModal();
+byId("term").oninput = ({ target }) => {
+  const query = target.value.trim().toLowerCase();
+  const rules = [...document.querySelectorAll("#rules details")];
+  for (const rule of rules) {
+    rule.hidden = !rule.textContent.toLowerCase().includes(query);
+  }
+  byId("noRules").hidden = rules.some((rule) => !rule.hidden);
+};
 byId("history").onclick = () => byId("past").showModal();
 byId("new").onclick = () => editor.showModal();
 document.querySelectorAll(".close").forEach((button) => {

@@ -1,4 +1,4 @@
-"""Bounded parsing and evidence selection, independent of the inference provider."""
+"""Bounded normalization and masking before scoring, storage or inference."""
 
 import json
 import re
@@ -7,15 +7,35 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
+from .engine import Assessment, assess
+
 MAX_BYTES = 256 * 1024
 MAX_LINES = 2000
-LEVEL = re.compile(r"\b(DEBUG|TRACE|INFO|WARNING|WARN|ERROR|FATAL|CRITICAL)\b", re.I)
+LEVEL = re.compile(
+    r"\b(DEBUG|TRACE|INFO|WARNING|WARN|ERROR|ERR|FATAL|CRITICAL)\b", re.I
+)
 STAMP = re.compile(
     r"^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?|\d\d:\d\d:\d\d(?:[.,]\d+)?)\]?"
 )
-ALIASES = {"WARNING": "WARN", "FATAL": "ERROR", "CRITICAL": "ERROR", "TRACE": "DEBUG"}
+COMPOSE = re.compile(r"^[\w.-]{1,100}\s*\|\s*")
+SYSLOG = re.compile(
+    r"^[A-Z][a-z]{2}\s+\d\d?\s+(\d\d:\d\d:\d\d)\s+\S+\s+[\w./-]+(?:\[\d+\])?:\s*"
+)
+THREAD = re.compile(
+    r"^(?:\[[^\]\r\n]{1,80}\]\s*){1,3}(?=\[?(?:DEBUG|TRACE|INFO|WARN(?:ING)?|ERR(?:OR)?|FATAL|CRITICAL)\b)",
+    re.I,
+)
+ALIASES = {
+    "WARNING": "WARN",
+    "ERR": "ERROR",
+    "FATAL": "ERROR",
+    "CRITICAL": "ERROR",
+    "TRACE": "DEBUG",
+}
 SECRET = re.compile(
-    r"""(?isx)(["']?\b(?:password|passwd|pwd|secret|authorization|cookie|set-cookie|(?:x[-_])?api[-_]?key|(?:access[-_]|refresh[-_]|id[-_])?token|client[-_]secret)\b["']?\s*[:=]\s*).*"""
+    r"""(?ix)["']?\b(?:password|passwd|pwd|secret|authorization|cookie|set-cookie|
+    (?:x[-_])?api[-_]?key|(?:access[-_]|refresh[-_]|id[-_]|session[-_]?)?token|
+    client[-_]?secret|session[-_]?id|(?:x-amz-|x-goog-)?signature|sig)\b["']?\s*[:=]\s*"""
 )
 MASKS = [
     (re.compile(r"(?i)\b(?:bearer|basic)\s+\S+"), "[credential]"),
@@ -27,7 +47,9 @@ MASKS = [
 
 
 def redact(text: str) -> str:
-    text = SECRET.sub(r"\1[redacted]", text)
+    # Retain the key but discard the entire suffix, including spaces in credentials.
+    if match := SECRET.search(text):
+        text = text[: match.end()] + "[redacted]"
     for pattern, replacement in MASKS:
         text = pattern.sub(replacement, text)
     return text
@@ -41,6 +63,7 @@ class Event(BaseModel):
     pattern: str
     count: int = 1
     masked: bool
+    critical: bool = False
 
 
 class Analysis(BaseModel):
@@ -49,12 +72,15 @@ class Analysis(BaseModel):
     patterns: int
     masked: int
     evidence: list[str]
+    # Existing SQLite snapshots predate engine v3.
+    assessment: Assessment | None = None
 
 
 def normalize(stamp: str) -> str:
-    if len(stamp) < 19:
-        return stamp
     try:
+        if len(stamp) < 19:
+            datetime.strptime(stamp[:8], "%H:%M:%S")
+            return stamp
         parsed = datetime.fromisoformat(stamp.replace(",", "."))
         if parsed.tzinfo:
             return parsed.astimezone(UTC).isoformat().replace("+00:00", "Z")
@@ -63,47 +89,73 @@ def normalize(stamp: str) -> str:
         return ""
 
 
-def parse(line: str, number: int) -> Event:
-    msg, level, stamp = line, "", ""
-    if line.startswith("{"):
+def fields(line: str) -> tuple[str, str, str]:
+    msg, level, stamp = COMPOSE.sub("", line), "", ""
+    if msg.startswith("{"):
         try:
-            item = json.loads(line)
+            item = json.loads(msg)
         except (ValueError, RecursionError):
             item = {}
         if isinstance(item, dict):
-            msg = item.get("message", item.get("msg", line))
-            if not isinstance(msg, str):
-                msg = line
-            level = str(item.get("level", item.get("severity", ""))).upper()
+            body = item.get("message", item.get("msg", msg))
+            if isinstance(body, str):
+                msg = body
+            level = str(
+                item.get("level", item.get("severity", item.get("loglevel", "")))
+            ).upper()
             stamp = str(item.get("timestamp", item.get("time", "")))
     if not STAMP.fullmatch(stamp):
         stamp = ""
-    if not stamp and (match := STAMP.match(msg)):
+    if not stamp and (match := SYSLOG.match(msg) or STAMP.match(msg)):
         stamp = match[1]
         msg = msg[match.end() :].lstrip()
     if not LEVEL.fullmatch(level):
         level = "OTHER"
+        if not LEVEL.match(msg.lstrip("[")):
+            msg = THREAD.sub("", msg)
         if match := LEVEL.match(msg.lstrip("[")):
             level = match[1].upper()
             msg = msg.lstrip("[")[match.end() :].lstrip("]: -")
-    level = ALIASES.get(level, level)
     msg = msg.encode("utf-8", "replace").decode().strip() or "(empty message)"
-    cleaned = redact(msg)
-    # Keep response status codes but collapse request IDs and durations.
-    pattern = re.sub(
-        r"\b(?:[0-9a-f]{8,}[-\w]*|\d+(?:\.\d+)?(?:ms|s)|\d{4,})\b",
-        "*",
-        cleaned,
-        flags=re.I,
-    )
-    return Event(
-        id=f"L{number}",
-        time=normalize(stamp),
-        level=level,
-        message=cleaned,
-        masked=msg != cleaned,
-        pattern=f"{level} {pattern}",
-    )
+    return normalize(stamp) if stamp else "", level, msg
+
+
+def parse_events(lines: list[str]) -> list[Event]:
+    events = []
+    continuation = False
+    for i, line in enumerate(lines, 1):
+        if not line.strip():
+            continue
+        if continuation:
+            # Do not parse the continuation as a timestamp or structured data.
+            stamp, level, msg, cleaned = "", "OTHER", "", "[redacted]"
+            continuation = False
+        else:
+            stamp, level, msg = fields(line.strip())
+            continuation = any(
+                not msg[m.end() :].strip(" \t\"'") for m in SECRET.finditer(msg)
+            )
+            cleaned = redact(msg)
+        critical = level in {"FATAL", "CRITICAL"}
+        level = ALIASES.get(level, level)
+        pattern = re.sub(
+            r"\b(?:[0-9a-f]{8,}[-\w]*|\d+(?:\.\d+)?(?:ms|s)|\d{4,})\b",
+            "*",
+            cleaned,
+            flags=re.I,
+        )
+        events.append(
+            Event(
+                id=f"L{i}",
+                time=stamp,
+                level=level,
+                message=cleaned,
+                masked=msg != cleaned,
+                critical=critical,
+                pattern=f"{level} {pattern}",
+            )
+        )
+    return events
 
 
 def analyze(logs: str) -> Analysis:
@@ -114,22 +166,18 @@ def analyze(logs: str) -> Analysis:
         raise ValueError("Use up to 2,000 lines of at most 4,096 characters each")
     if "PRIVATE KEY-----" in logs:
         raise ValueError("Remove private key blocks before analysis")
-    events = [parse(line.strip(), i) for i, line in enumerate(lines, 1) if line.strip()]
+    events = parse_events(lines)
     if not events:
         raise ValueError("Add at least one log event")
     counts = Counter(e.pattern for e in events)
     for e in events:
         e.count = counts[e.pattern]
-    # Select distinct high-priority patterns before restoring file order.
-    weights = {"ERROR": 0, "WARN": 1, "INFO": 2}
-    unique = {
-        e.pattern: e.id for e in sorted(events, key=lambda e: weights.get(e.level, 3))
-    }
-    selected = list(unique.values())[:10]
+    assessment, evidence = assess(events)
     return Analysis(
         events=events,
         levels=dict(Counter(e.level for e in events)),
         patterns=len(counts),
         masked=sum(e.masked for e in events),
-        evidence=[e.id for e in events if e.id in selected],
+        evidence=evidence,
+        assessment=assessment,
     )

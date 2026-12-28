@@ -76,3 +76,42 @@ def test_rejections(client):
         assert r.status_code == 422 and "privatevalue" not in r.text
     assert client.post("/api/preview", json={"logs": " "}).status_code == 422
     assert client.get(url).json() == []
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "WARN session_id=marker438",
+        "ERROR GET /asset?signature=marker438",
+        "WARN password:\n\nmarker438",
+        "ERROR X-Amz-Signature=marker438",
+        '{"level":"WARN","msg":"sessionId=marker438"}',
+    ],
+)
+def test_mask_before_analysis_storage_and_export(client, tmp_path, message):
+    body = {"logs": message + "\nINFO ready"}
+    assert "marker438" not in client.post("/api/preview", json=body).text
+    saved = client.post("/api/reports", json=body)
+    assert "marker438" not in saved.text and "ready" in saved.text
+    assert "marker438" not in client.get(saved.json()["url"]).text
+    assert "marker438" not in client.get("/api/reports/" + saved.json()["id"]).text
+    assert b"marker438" not in (tmp_path / "test.db").read_bytes()
+
+
+def test_offline_version_and_ranking(client, monkeypatch):
+    async def forbidden(*args, **kwargs):
+        pytest.fail("Unexpected HTTP request")
+
+    monkeypatch.setattr("httpx.AsyncClient.send", forbidden)
+    record = client.post(
+        "/api/reports",
+        json={
+            "logs": "ERROR No space left on device\nWARN lookup timed out\nunstructured"
+        },
+    ).json()
+    assessment = record["report"]["analysis"]["assessment"]
+    assert assessment["version"].startswith("3.")
+    assert [r["rule"] for r in assessment["ranked"]] == ["storage", "timeout"]
+    page = client.get(record["url"]).text
+    assert "Offline knowledge base" in page and "Why this result?" in page
+    assert "1 without a recognized level" in page

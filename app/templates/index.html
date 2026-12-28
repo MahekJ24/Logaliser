@@ -21,7 +21,8 @@
 <div class="sub">
 {{ 'Hosted inference allowed' if report.allow_hosted else 'Local only' }} <b>·</b>
 {{ 'Gateway fallback enabled' if report.allow_fallback else 'Fallback off' }} <b>·</b>
-{{ a.evidence|length }} sampled events <b>·</b> {{a.masked}} lines flagged for masking
+{{ a.evidence|length }} sampled events <b>·</b> {{a.masked}} {{ 'line' if a.masked==1 else 'lines' }} masked
+{% if a.levels.get('OTHER') %}<b>·</b> {{a.levels.OTHER}} without a recognized level{% endif %}
 </div>
 <section class="metrics card">
 {% for name,value,kind in [('Events',a.events|length,''),('Errors',a.levels.get('ERROR',0),'ERROR'),('Warnings',a.levels.get('WARN',0),'WARN'),('Patterns',a.patterns,'')] %}
@@ -34,20 +35,22 @@
 <rect x="{{loop.index0*240/n}}" y="{{36-h}}" width="{{[240/n-2,14]|min}}" height="{{h}}" rx="2" class="{{e.level}}"><title>{{ e.id }} · {{ e.level }}</title></rect>{% endfor %}
 </svg></div></section>
 {% set multi=report.results|length > 1 %}
-<div class="section"><h2>{{'Inference comparison' if multi else 'Investigation'}}</h2><span>{{ report.results|length }} {{'routes' if multi else 'route'}}</span></div>
+<div class="section"><h2>{{'Inference comparison' if multi else 'Investigation'}}</h2><button class="plain book" id="browse">{{icon('M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14')}}Knowledge base</button></div>
 <section class="findings {{'multi' if multi}}">
 {% for r in report.results %}
 {% set f=r.finding %}
 <article class="card">
-<div class="line"><span class="route">{{icon('M4 7h16v10H4z M8 11h1 M8 14h5')}}{{labels[r.route]}}{% if r.route!='mock' %} · {{r.model}}{% endif %}</span>
+<div class="line"><span class="route">{{icon('M4 7h16v10H4z M8 11h1 M8 14h5')}}{{labels[r.route]}}{% if r.route=='mock' and v3 %} · v{{ v3.version }} · {{ v3.scanned }} scanned{% elif r.route!='mock' %} · {{r.model}}{% endif %}</span>
 {% if f and r.provider!='mock' %}<span class="badge {{ f.severity }}">{{f.severity}} severity</span>{% endif %}</div>
 {% if r.error %}<h3>Investigation incomplete</h3><p>{{r.error}}</p>
 {% elif r.provider=='mock' %}<h3>Gateway schema check passed</h3><p>The mock returned valid fields and evidence IDs. It does not interpret log content.</p>
+{% elif r.route=='mock' and v3 and v3.ranked %}
+{% include "assessment.html" %}
 {% else %}
 <h3>{{f.category|capitalize}} {{ 'signal' if r.route=='mock' else 'hypothesis' }}</h3>
 <p>{{ f.hypothesis }}</p>
 <div class="details"><div><small>Next check</small>{{f.next_check}}</div><div><small>Missing evidence</small>{{f.missing}}</div></div>
-<div class="citations">Evidence {% for id in [f.evidence_id,f.related_id]|unique %}<a href="#{{id}}">{{id}} ↘</a>{% endfor %}</div>
+<div class="citations">{{ 'Context' if f.category=='unknown' else 'Evidence' }} {% for id in [f.evidence_id,f.related_id]|unique %}<a href="#{{id}}">{{id}} ↘</a>{% endfor %}</div>
 {% endif %}
 {% if r.route!='mock' %}
 <footer>{{r.latency_ms}} ms · {{ r.input_tokens if r.input_tokens is not none else '—' }} in / {{ r.output_tokens if r.output_tokens is not none else '—' }} out · {{ '$%.7f'|format(r.estimated_usd) if r.estimated_usd is not none else 'Cost unavailable' }}
@@ -72,6 +75,7 @@
 </div></section>
 <p class="note">Events follow file order. Count shows matching patterns across the full input. Check the evidence before acting on a finding.</p>
 </main>
+{% include "dictionary.html" %}
 <dialog id="past"><div class="line"><h2>History</h2><button class="close plain" aria-label="Close">×</button></div>
 <a class="saved" href="/">Checkout service disruption <small>Sample report</small></a>
 {% for row in recent %}<a class="saved" href="/reports/{{row.id}}">{{row.title}} <small>{{row.created}} UTC · {{row.id[:8]}}</small></a>

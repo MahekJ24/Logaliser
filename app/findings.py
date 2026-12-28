@@ -2,16 +2,13 @@
 
 import json
 import re
-from typing import Annotated, Literal, get_args
+from typing import Annotated, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .analysis import Analysis, redact
+from .knowledge import Category, Severity
 
-Category = Literal[
-    "unknown", "database", "network", "capacity", "application", "authentication"
-]
-Severity = Literal["unknown", "low", "medium", "high", "critical"]
 Text = Annotated[str, Field(min_length=1, max_length=600)]
 
 
@@ -69,7 +66,7 @@ def sample(analysis: Analysis) -> list[dict]:
             "id": e.id,
             "level": e.level,
             "time": e.time,
-            "message": e.message[:180],
+            "message": excerpt(e.message, analysis, e.id),
             "count": e.count,
         }
         for e in analysis.events
@@ -81,62 +78,33 @@ def prompt(analysis: Analysis) -> str:
     return json.dumps(sample(analysis), ensure_ascii=False, separators=(",", ":"))
 
 
-# Offline control for fixtures and comparison. No learned model runs here.
-RULES = [
-    (
-        "database",
-        r"connection pool|database|sqlstate|postgres",
-        "Database access may be delaying requests.",
-        "Compare active connections and pool wait time against the configured limit.",
-        "Pool metrics and database query timings",
-    ),
-    (
-        "capacity",
-        r"out of memory|no space left|oomkill|memory limit",
-        "A resource limit may be interrupting the workload.",
-        "Compare peak resource use with the process limits.",
-        "Resource metrics near the failure",
-    ),
-    (
-        "network",
-        r"connection refused|dns|timed? ?out|unreachable",
-        "A dependency may be unreachable.",
-        "Check dependency health and name resolution.",
-        "Upstream health and latency",
-    ),
-    (
-        "authentication",
-        r"unauthorized|invalid token|forbidden|authentication failed",
-        "The service may have rejected a credential.",
-        "Inspect credential expiry and permissions without exposing secrets.",
-        "Authentication audit events",
-    ),
-    (
-        "application",
-        r"exception|traceback|typeerror|valueerror",
-        "An application exception may have interrupted processing.",
-        "Inspect the first failing frame and recent code changes.",
-        "Full stack trace and build version",
-    ),
-]
+def excerpt(message: str, analysis: Analysis, line: str) -> str:
+    """Center a long sampled message on the locally matched term."""
+    if len(message) > 180 and analysis.assessment:
+        for signal in analysis.assessment.ranked:
+            if line == signal.evidence[0]:
+                offset = message.lower().find(signal.term.lstrip("*"))
+                if offset >= 0:
+                    start = max(0, min(offset - 30, len(message) - 180))
+                    return message[start : start + 180]
+    return message[:180]
 
 
 def baseline(analysis: Analysis) -> Finding:
-    events = sample(analysis)
-    signals = [e for e in events if e["level"] in ("ERROR", "WARN")]
-    for category, pattern, hypothesis, check, missing in RULES:
-        matches = [e["id"] for e in signals if re.search(pattern, e["message"], re.I)]
-        if matches:
-            return Finding(
-                category=category,
-                severity="high" if analysis.levels.get("ERROR") else "medium",
-                hypothesis=hypothesis,
-                evidence_id=matches[-1],
-                related_id=matches[0],
-                next_check=check,
-                missing=missing,
-            )
-    first = (signals or events)[0]["id"]
+    if analysis.assessment and analysis.assessment.ranked:
+        signal = analysis.assessment.ranked[0]
+        finding = Finding(
+            category=signal.category,
+            severity=signal.severity,
+            hypothesis=signal.observation,
+            evidence_id=signal.evidence[0],
+            related_id=signal.evidence[-1],
+            next_check=signal.check,
+            missing=signal.missing,
+        )
+        finding.verify(analysis.evidence)
+        return finding
+    first = analysis.evidence[0]
     return Finding(
         category="unknown",
         severity="unknown",

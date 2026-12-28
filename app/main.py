@@ -9,6 +9,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .analysis import MAX_BYTES, analyze
 from .findings import sample
+from .knowledge import KB
 from .providers import Investigation, Report, configured, investigate
 from .storage import ROOT, Store
 
@@ -88,6 +89,9 @@ def create_app() -> FastAPI:
             "index.html",
             {
                 "report": current,
+                "kb": KB,
+                "by_id": {event.id: event for event in current.analysis.events},
+                "v3": current.analysis.assessment,
                 "a": current.analysis,
                 "key": key,
                 "demo": DEMO,

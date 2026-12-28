@@ -489,3 +489,131 @@ pre {
     min-width: 630px;
   }
 }
+button.book {
+  color: var(--green);
+  padding: 6px 0;
+}
+.finding-grid {
+  display: grid;
+  grid-template-columns: 1.22fr 1fr;
+  gap: 32px;
+  margin: 15px 0 20px;
+}
+.finding-grid h3 {
+  margin: 0 0 3px;
+}
+.summary,
+.step time {
+  color: var(--muted);
+  font-size: 13px;
+}
+.finding-grid p {
+  margin: 14px 0;
+}
+.steps {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding-top: 17px;
+  display: grid;
+  gap: 13px;
+  font-size: 14px;
+}
+.trace {
+  background: #f6f9f7;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 17px 19px;
+  align-self: start;
+}
+.trace .summary {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.step {
+  display: grid;
+  grid-template-columns: 10px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 13px;
+}
+.step time,
+code {
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+.step code {
+  font-size: 11px;
+  font-weight: 500;
+  margin-left: 4px;
+}
+.marker {
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+}
+.ranking {
+  border-top: 1px solid var(--line);
+  padding-top: 15px;
+}
+.ranking summary,
+#rules summary {
+  color: var(--green);
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.ranked {
+  font-size: 14px;
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.ranked b {
+  margin: 0;
+}
+.ranked p {
+  margin: 8px 0;
+}
+.ranked .line {
+  flex-wrap: wrap;
+}
+.ranking summary {
+  margin-bottom: 2px;
+}
+.ranking[open] summary {
+  margin-bottom: 14px;
+}
+#term {
+  width: 100%;
+  margin: 0 0 16px;
+  font-size: 14px;
+  padding: 11px;
+}
+#rules summary span {
+  display: block;
+  margin: 4px 0 0 15px;
+  font-weight: 400;
+}
+.lexicon {
+  margin: 14px 0;
+  line-height: 1.7;
+}
+.multi .finding-grid {
+  grid-template-columns: 1fr;
+}
+@media (max-width: 850px) {
+  .finding-grid {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+  .trace {
+    padding: 14px;
+  }
+  .line {
+    flex-wrap: wrap;
+  }
+  .section {
+    flex-wrap: wrap;
+  }
+}
