@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
+from .correlation import explain, select_evidence
 from .engine import Assessment, assess
 from .incident import Insights, investigate_events
 from .telemetry import OPERATION, SERVICE, RequestLog, readings, request_log, tag
@@ -221,7 +222,7 @@ def parse_events(lines: list[str]) -> list[Event]:
     return events
 
 
-def analyze(logs: str) -> Analysis:
+def analyze(logs: str, *, extended_evidence: bool = False) -> Analysis:
     if len(logs.encode()) > MAX_BYTES:
         raise ValueError("Log size exceeds 256 KiB")
     lines = logs.splitlines()
@@ -235,7 +236,10 @@ def analyze(logs: str) -> Analysis:
     counts = Counter(e.pattern for e in events)
     for e in events:
         e.count = counts[e.pattern]
-    assessment, evidence = assess(events)
+    assessment = assess(events)
+    insights = investigate_events(events, assessment)
+    explain(events, assessment, insights)
+    evidence = select_evidence(events, assessment, insights, extended_evidence)
     return Analysis(
         events=events,
         levels=dict(Counter(e.level for e in events)),
@@ -243,5 +247,5 @@ def analyze(logs: str) -> Analysis:
         masked=sum(e.masked for e in events),
         evidence=evidence,
         assessment=assessment,
-        insights=investigate_events(events, assessment),
+        insights=insights,
     )

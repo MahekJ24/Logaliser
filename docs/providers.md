@@ -19,7 +19,7 @@ GATEWAY_PORT=3000
 
 ### What crosses the boundary
 
-Logaliser sends one bearer-authenticated POST to `/v1/chat/completions` for the gateway route. The system message describes the task. The user message contains JSON events from the preview. Output is a strict, flat JSON object. The two evidence fields are enums of the sampled IDs. A model may repeat an ID when only one line supports the finding.
+Logaliser sends one bearer-authenticated POST to `/v1/chat/completions` for the gateway route. The system message describes the task. The user message contains JSON events from the preview. Extended evidence is opt-in. It includes up to sixteen excerpts with local role labels and tentative links between sampled IDs. The default remains ten excerpts. Review the new preview before enabling hosted access. Output is a strict, flat JSON object. The two evidence fields are enums of the sampled IDs. A model may repeat an ID when only one line supports the finding.
 
 Default routing fields are shown below.
 

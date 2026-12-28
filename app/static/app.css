@@ -622,14 +622,8 @@ code {
   overflow-wrap: anywhere;
   font-size: 14px;
 }
-.lifecycle {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(172px, 100%), 1fr));
-  gap: 19px;
-}
 .phase {
   border-left: 3px solid #9bc4b6;
-  padding-left: 13px;
 }
 .phase time {
   color: var(--muted);
@@ -764,10 +758,167 @@ code {
   .measures {
     text-align: right;
   }
-  .lifecycle {
-    grid-template-columns: 1fr 1fr;
-  }
   .shape {
     font-size: 11px;
+  }
+}
+.samples,
+.focus {
+  flex-wrap: wrap;
+}
+.focus {
+  padding-bottom: 12px;
+}
+.focus select {
+  margin-left: 8px;
+  max-width: 60vw;
+}
+.lifecycle {
+  display: block;
+  max-height: 355px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.phase {
+  display: grid;
+  grid-template-columns: 172px 138px 160px minmax(0, 1fr);
+  align-items: baseline;
+  padding: 9px 12px;
+  border-bottom: 1px solid #eff3f1;
+  gap: 8px;
+}
+
+.phase > span,
+.phase small {
+  margin: 0;
+}
+.phase.failure,
+.phase.relapse {
+  border-left-color: #d55a49;
+}
+.phase.recovery,
+.phase.restoration {
+  border-left-color: #138366;
+}
+.phase.onset,
+.phase.escalation {
+  border-left-color: #e8a23d;
+}
+.phase.response,
+.phase.mitigation {
+  border-left-color: #5585bb;
+}
+.intervention,
+.edge,
+.choice,
+.runs > div {
+  display: grid;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid #eef2f0;
+  align-items: baseline;
+}
+.intervention {
+  grid-template-columns: 1fr 1.3fr;
+}
+.intervention div:first-child {
+  font-weight: 600;
+}
+.intervention .summary {
+  font-weight: 400;
+}
+.intervention div:first-child span {
+  display: block;
+  margin-top: 4px;
+}
+.rebound {
+  color: #9b411f;
+  display: block;
+  font-size: 13px;
+  margin: 4px 0;
+}
+.reasoning summary,
+.rationale summary {
+  cursor: pointer;
+  font-weight: 650;
+  color: var(--green);
+}
+.reasoning[open] summary,
+.rationale[open] summary {
+  margin-bottom: 10px;
+}
+.edge {
+  grid-template-columns: 145px 1fr auto;
+  font-size: 13px;
+}
+.episode + .episode {
+  border-top: 1px solid var(--line);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.runs {
+  background: #f7f9f8;
+  padding: 0 12px;
+  border-radius: 7px;
+}
+.runs > div {
+  grid-template-columns: 1fr 1fr;
+}
+.series .points,
+.runs,
+.reasoning[open] {
+  max-height: 340px;
+  overflow: auto;
+}
+.rationale {
+  padding: 16px 22px;
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+}
+.choice {
+  grid-template-columns: 60px 190px 1fr;
+  font-size: 13px;
+}
+.choice a {
+  justify-self: start;
+}
+.rationale p,
+.series p {
+  margin: 10px 0;
+}
+@media (max-width: 850px) {
+  .phase {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+  }
+  .edge,
+  .choice {
+    grid-template-columns: auto 1fr;
+  }
+  .choice code,
+  .edge .shape {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  .intervention,
+  .runs > div {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+}
+@media (max-width: 520px) {
+  .phase {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .phase small {
+    margin-top: 3px;
+  }
+  .series .shape {
+    text-align: right;
+  }
+  .edge {
+    display: flex;
+    flex-wrap: wrap;
   }
 }

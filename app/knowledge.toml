@@ -1,7 +1,12 @@
 # Literal terms, not regular expressions. Larger weights mean more specific evidence.
-version = "3.1.0"
+version = "4.0.0"
 
 [rules.pool]
+consequences = ["database write failed", "transaction failed", "query timed out", "database request failed"]
+consequence_note = "Connection contention may explain the database operation failure."
+actions = ["pool reset", "pool restarted", "pool reinitialized", "pool resized"]
+action_label = "Connection pool adjustment"
+metric = "pool_pct"
 category = "database"
 title = "Database connection pressure"
 weight = 10
@@ -41,6 +46,11 @@ check = "Inspect the database error code and the affected operation before chang
 missing = "Query plan, lock waits and server-side error details"
 
 [rules.storage]
+consequences = ["database write failed", "insert failed", "commit failed", "write transaction failed", "transaction rollback failed", "database write aborted"]
+consequence_note = "Storage pressure may explain the database write or rollback failure."
+actions = ["removed expired archives", "deleted expired archives", "deleted old logs", "removed old logs", "cleared temporary files", "cleared disk space", "freed disk space", "disk cleanup completed", "archive cleanup completed", "log rotation completed", "purged stale files", "purged old logs", "volume expanded", "disk expanded"]
+action_label = "Storage cleanup or expansion"
+metric = "disk_pct"
 category = "capacity"
 title = "Storage capacity exhausted"
 weight = 10
@@ -52,6 +62,11 @@ check = "Check free blocks, inodes and the writer’s quota on the affected moun
 missing = "Filesystem utilization, inode counts and quota limits"
 
 [rules.memory]
+consequences = ["process killed", "worker terminated", "allocation failed", "cannot allocate buffer"]
+consequence_note = "Memory pressure may explain the process or allocation failure."
+actions = ["heap cleared", "cache cleared", "memory limit increased", "memory reclaimed"]
+action_label = "Memory adjustment"
+metric = "memory_pct"
 category = "capacity"
 title = "Memory pressure"
 weight = 9
@@ -74,6 +89,8 @@ check = "Count open files and sockets by process and compare with the configured
 missing = "Descriptor counts and growth over time"
 
 [rules.dns]
+consequences = ["connection failed", "could not connect", "connect failed", "failed to connect"]
+consequence_note = "Name resolution trouble may explain the connection failure."
 category = "network"
 title = "Name resolution failure"
 weight = 9
@@ -84,6 +101,8 @@ check = "Verify the hostname and test resolution from the affected service."
 missing = "Resolver response and DNS records at the time of failure"
 
 [rules.connection]
+consequences = ["upstream request timeout", "upstream timed out", "request timed out"]
+consequence_note = "A connection failure may explain the upstream timeout."
 category = "network"
 title = "Dependency connection failure"
 weight = 8

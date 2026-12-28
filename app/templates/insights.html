@@ -5,15 +5,56 @@
 {% macro reading(p,unit) -%}{{ "%g"|format(p.value) }}{{ unit }} {{ ref(p.id) }}{%- endmacro %}
 <section class="section"><h2>Incident lifecycle</h2><span class="outcome {{summary.state}}">{{status[summary.state]}}</span></section>
 <section class="card breakdown">
+  {% if summary.phases %}
+  <div class="line focus">
+    <label>Timeline <select id="timelineService">
+      <option value="">All services</option>
+      {% for svc in summary.phases|map(attribute='service')|unique(case_sensitive=true)|sort %}
+        <option value="{{svc or '*'}}">{{svc or 'Untagged'}}</option>
+      {% endfor %}
+    </select></label>
+    <span class="summary" id="phaseCount">{{summary.phases|length}} events</span>
+  </div>
+  {% endif %}
   <div class="lifecycle">
-    {% for step in summary.phases[:10] %}
+    {% for step in summary.phases %}
       {% set e=by_id[step.id] %}
-      <div class="phase"><small>{{step.stage}}</small><div>{{ ref(step.id) }} <time>{{e.time[11:19] if 'T' in e.time else e.time[:8]}}</time></div>
-        <span>{% if step.service %}{{step.service}} · {% endif %}{{step.reason}}</span>
+      <div class="phase {{step.stage}}" data-svc="{{step.service or '*'}}">
+        <div><time title="{{e.time}}">{{e.time[5:10] ~ ' ' ~ e.time[11:19] if 'T' in e.time else e.time[:8] or '—'}}</time> {{ ref(step.id) }}</div>
+        <small>{{step.stage}}</small><span>{{step.service or 'Untagged'}}</span>
+        <span>{{step.reason}}</span>
       </div>
     {% else %}<p>No warning or failure phase was detected in the parsed events.</p>{% endfor %}
   </div>
-  {% if summary.phases|length>10 %}<p class="sub">Showing the first 10 phase changes. The JSON report contains all {{summary.phases|length}}.</p>{% endif %}
+  {% if summary.interventions %}
+  <div class="divider"><h3>Actions and outcomes</h3>
+    {% for item in summary.interventions %}
+    <div class="intervention">
+      <div>{{ref(item.id)}} {{item.label}}{% if item.removed %} · {{item.removed}} removed{% endif %}
+      {% if item.service %}<span class="summary">{{item.service}}</span>{% endif %}</div>
+      <div>{% if item.after %}
+        {{item.metric.removesuffix('_pct').replace('_',' ')|capitalize}}
+        {% set unit='%' if item.metric.endswith('_pct') else '' %}
+        {{reading(item.before,unit)}} → {{reading(item.after,unit)}}
+        {% if item.relapse %}<span class="rebound">Rose again{% if item.relapse_after_s is not none %} after {{'%g'|format(item.relapse_after_s)}} s{% endif %} {{ref(item.relapse)}}</span>{% endif %}
+      {% else %}<span class="summary">Effect unverified · no clear before-and-after comparison</span>{% endif %}</div>
+    </div>
+    {% endfor %}
+    <p class="summary">Measurements show what changed after each action. Other changes may have contributed.</p>
+  </div>
+  {% endif %}
+  {% if assessment and assessment.links %}
+  <details class="divider reasoning">
+    <summary>Evidence links · {{assessment.links|length}}</summary>
+    {% for edge in assessment.links %}
+      <div class="edge">
+        <div>{{ref(edge.source)}} → {{ref(edge.target)}}</div>
+        <span>{{edge.explanation}}</span>
+        <span class="shape">{{'Observed' if edge.confidence=='observed' else edge.confidence|capitalize ~ ' confidence'}}</span>
+      </div>
+    {% endfor %}
+  </details>
+  {% endif %}
   <div class="divider">
     <h3>Observed impact</h3>
     <p>HTTP responses · {{impact.requests}} total · {{impact.server_errors}} server errors (5xx) · {{impact.client_errors}} client errors (4xx)</p>
@@ -21,29 +62,34 @@
     {% if impact.operations %}<p>Failed operations · {{impact.operations[:12]|join(', ')|replace('|',' / ')}}</p>{% endif %}
     {% if impact.degraded_operations %}<p>Operations with warnings · {{impact.degraded_operations[:12]|join(', ')|replace('|',' / ')}}</p>{% endif %}
     {% set affected=impact.endpoints|selectattr("failures")|list %}
-    {% for r in affected[:15] %}
-      {% set ep=r.episodes[-1] %}
+    {% for r in affected %}
+
       <div class="endpoint">
         <div><strong>{{r.route}}</strong> {% if r.service %} · {{r.service}}{% endif %}
-          <div class="summary">{{r.failures}} of {{r.requests}} returned 5xx · {{r.episodes|length}} {{'episode' if r.episodes|length==1 else 'episodes'}}</div>
+          <div class="summary">{{r.failures}} of {{r.requests}} returned 5xx ({{ "%.1f"|format(100*r.failures/r.requests) }}%) · {{r.episodes|length}} {{'episode' if r.episodes|length==1 else 'episodes'}}</div>
         </div>
         <div>
+          {% for ep in r.episodes %}
+          <div class="episode">
+          {% if r.episodes|length>1 %}<small>Episode {{loop.index}}</small>{% endif %}
+          {% if ep.previous_recovery %}<div class="rebound">Failure returned{% if ep.relapse_after_s is not none %} after {{'%g'|format(ep.relapse_after_s)}} s{% endif %} {{ref(ep.previous_recovery)}} → {{ref(ep.first)}}</div>{% endif %}
           {% if ep.recovery %}
           <b>{% if ep.seconds is not none %}{{'%g'|format(ep.seconds)}} s to first 2xx{% else %}2xx observed · duration unknown{% endif %}</b>
           {{ref(ep.first)}} → {{ref(ep.recovery)}}
           {% else %}No matching 2xx after {{ref(ep.last)}}{% endif %}
-          {% if ep.deploy_gap_s is not none %}<div class="summary">{{'%g'|format(ep.deploy_gap_s)}} s from deployment {{ref(ep.deployment)}} to first 5xx {{ref(ep.first)}}</div>{% endif %}
+          {% if ep.deploy_gap_s is not none %}<div class="summary">{{'%g'|format(ep.deploy_gap_s)}} s from deployment {{ref(ep.deployment)}} to episode start {{ref(ep.first)}}</div>{% endif %}
+          </div>
+          {% endfor %}
         </div>
       </div>
     {% endfor %}
-    {% if affected|length>15 %}<p class="sub">Showing 15 of {{affected|length}} affected routes.</p>{% endif %}
-    <p class="summary">Intervals describe the latest episode on each route. A successful response is evidence of improvement, not proof of sustained recovery.</p>
+    <p class="summary">Each interval runs from the first 5xx to the first matching 2xx in that episode. A successful response is evidence of improvement, not proof of sustained recovery.</p>
   </div>
 </section>
 {% if summary.series or summary.repeats %}
 <section class="section"><h2>Measurements and trends</h2><span>{{summary.series|length}} series</span></section>
 <section class="card breakdown">
-{% for s in summary.series[:24] %}
+{% for s in summary.series %}
   {% set unit = '%' if s.name.endswith('_pct') else ' ms' if s.name.endswith('_ms') else '' %}
   {% set name=s.name.removesuffix('_pct').removesuffix('_ms').replace('_',' ') %}
   <details class="series">
@@ -51,19 +97,40 @@
       <span>{{'CPU' if name=='cpu' else name|capitalize}}{% if s.scope %} · {{s.scope|replace('|',' / ')}}{% endif %}</span>
       <span class="measures">{% if s.points[0].denominator %}{{s.points[0].numerator}} of {{s.points[0].denominator}} · {% endif %}{{"%g"|format(s.points[0].value)}}{{unit}}{% if s.points|length>1 %} → {{"%g"|format(s.points[-1].value)}}{{unit}}{% endif %}</span>
       <span class="summary">Peak {{ "%g"|format(s.peak.value) }}{{unit}} · {{ s.peak.id }}</span>
-      <span class="shape {{s.trend}}">{{'Single reading' if s.trend=='insufficient' else s.trend|capitalize}}{% if s.breaches %} · {{s.breaches|length}} above limit{% endif %}</span>
+      <span class="shape {{s.trend}}">{% if 1<s.segments|length<=3 and s.trend!='spike' %}{{s.segments|map(attribute='direction')|join(' → ')|capitalize}}{% else %}{{'Single reading' if s.trend=='insufficient' else s.trend|capitalize}}{% endif %}{% if s.breaches %} · {{s.breaches|length}} above limit{% endif %}</span>
     </summary>
+    {% if s.segments %}
+    <div class="runs">
+      {% for seg in s.segments %}
+        <div>
+          <span>{{seg.direction|capitalize}} · {{'%g'|format(seg.start)}}{{unit}} {{ref(seg.first)}} → {{'%g'|format(seg.end)}}{{unit}} {{ref(seg.last)}}</span>
+          <span class="summary">{{'%+g'|format(seg.delta)}}{{' percentage points' if unit=='%' else unit}}{% if seg.seconds is not none %} over {{'%g'|format(seg.seconds)}} s{% endif %}
+            {% if seg.rate_per_second is not none and seg.delta!=0 %} · {{'%+.3g'|format(seg.rate_per_second)}}{{' pp' if unit=='%' else unit}}/s{% endif %}</span>
+        </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if s.peak_multiple and s.peak_multiple>1 %}<p class="summary">Peak was {{'%g'|format(s.peak_multiple)}}× the first reading.</p>{% endif %}
     {% if s.rise %}<p>Rose from {{reading(s.rise.first,unit)}} to {{reading(s.rise.last,unit)}} over {{s.rise.count}} consecutive readings.</p>{% endif %}
-    <div class="points">{% for point in s.points[:40] %}
+    <div class="points">{% for point in s.points %}
       <span>{{reading(point,unit)}}{% if point.limit is not none %} · limit {{'%g'|format(point.limit)}}{{unit}}{% endif %}{% if point.denominator_id %} · {{point.numerator}} of {{point.denominator}} from {{ref(point.denominator_id)}}{% endif %}</span>
-    {% endfor %}{% if s.points|length>40 %}<span>First 40 of {{ s.points|length }} readings</span>{% endif %}</div>
+    {% endfor %}</div>
   </details>
 {% endfor %}
-{% if summary.series|length>24 %}<p>First 24 series shown. Export JSON for all readings.</p>{% endif %}
 {% if summary.repeats %}
 <div class="divider"><small>Repeated warnings and failures</small>
 {% for r in summary.repeats[:8] %}<div class="repeated"><span>{{r.count}}×</span><code>{% if r.service %}{{r.service}} · {% endif %}{{r.pattern|truncate(100)}}</code><span>{{ref(r.first)}} → {{ref(r.last)}}</span></div>{% endfor %}
 </div>
 {% endif %}
 </section>
+{% endif %}
+
+{% if assessment and assessment.sample_reasons %}
+<details class="card rationale">
+  <summary>Why these {{a.evidence|length}} sampled events?</summary>
+  <p class="summary">The model preview uses these lines in file order. The offline investigation covers all {{a.events|length}} events.</p>
+  {% for id,why in assessment.sample_reasons.items() %}
+    <div class="choice">{{ref(id)}} <span>{{why}}</span><code>{{by_id[id].message|truncate(92)}}</code></div>
+  {% endfor %}
+</details>
 {% endif %}

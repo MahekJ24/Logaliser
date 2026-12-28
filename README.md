@@ -2,9 +2,9 @@
 
 Logaliser is a self-hosted workbench for investigating application failures. Paste a log excerpt, inspect recurring errors and follow a hypothesis back to the lines that support it. Run the same evidence through a local model, an LLM gateway or a hosted model to compare their findings side by side.
 
-**Offline investigation engine v3.1** scans every parsed event against a [versioned knowledge base](app/knowledge.toml). It ranks up to three explanations and shows evidence, severity and recovery context for the leading match. It runs entirely on the local machine.
+**Offline investigation engine v4** scans every parsed event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
 
-![Logaliser showing a synthetic checkout outage with pool exhaustion, evidence links and an incident timeline](docs/dashboard.png)
+![Recurring storage exhaustion in the offline v4 reports example](docs/v4.png)
 
 ## Try it in two minutes
 
@@ -26,7 +26,13 @@ Open [localhost:8000](http://localhost:8000). The sample works offline after ins
 
 The warning and subsequent failures suggest a useful next check. They cannot establish whether the deployment, traffic or a leak caused the problem.
 
-![The sample report shows each incident phase, order failures and response-time measurements](docs/insights.png)
+### Investigate a recurring failure
+
+Choose **New investigation → Try recurring failure → Offline rules** to load [30 synthetic events](examples/recurring-storage.txt). Try the default preview, then enable **Extended evidence** and compare the two samples. The offline result uses the complete log with either option.
+
+In the report, filter the timeline to `reports`. Disk usage drops from 100% to 64% after an 8 GiB cleanup, then reaches 96% in 30 seconds. The later connection pool reset has no measured effect in the evidence. Expand **Evidence links** to inspect possible downstream failures. In **Observed impact**, find the first successful export 45 seconds after a 503, followed by a second failure 28 seconds later. The successful request on `mirror` belongs to another service.
+
+History preserves the original findings. To use v4 on an earlier incident, submit its sanitized source again.
 
 ### Docker demo
 
@@ -48,13 +54,13 @@ Copy `.env.example` to `.env` if you do not already have one. Uncomment the desi
 | Gemini | `GEMINI_MODEL` and `GEMINI_API_KEY` | Direct hosted structured generation |
 | OpenAI | `OPENAI_MODEL` and `OPENAI_API_KEY` | Direct hosted chat completions |
 
-Choose up to three routes per investigation. The UI preselects the gateway when configured. Each route receives the same sample. Compare the finding, evidence, latency, reported tokens and optional estimated costs. Failed routes retain an error alongside the successful results.
+Choose up to three routes per investigation. The UI preselects the gateway when configured. Model routes receive the same previewed sample. The default cap is ten events. Extended evidence allows up to sixteen with relationship labels. Compare the finding, evidence, latency, reported tokens and optional estimated costs. Failed routes retain an error alongside the successful results.
 
 **Privacy defaults.** Hosted processing and gateway fallback each require an explicit choice. Remove sensitive data before submission. Masking is best effort. The app stores parsed events locally in plaintext and has no login. Keep it on a trusted single-user machine.
 
 ## Documentation
 
-- [Offline engine v3](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
+- [Offline engine v4](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
 - [Gateway walkthrough and native providers](docs/providers.md) covers the first request, consent, mock behaviour and troubleshooting.
 - [API reference](docs/api.md) includes runnable examples, limits and error handling.
 - [Architecture and data handling](docs/architecture.md) describes parsing, inference boundaries, persistence and limitations.

@@ -206,7 +206,7 @@ def test_rules_are_data_and_literal():
         with pytest.raises(ValidationError):
             Rule.model_validate({**rule.model_dump(), **change})
     with pytest.raises(ValidationError):
-        Dictionary.model_validate({"version": "3.0.0", "rules": {"bad key": rule}})
+        Dictionary.model_validate({"version": KB.version, "rules": {"bad key": rule}})
 
 
 def test_legacy_snapshot():

@@ -14,7 +14,17 @@ uv run --locked python -m evaluations.run
 
 The [50 synthetic fixtures](../evaluations/cases.json) cover database, network, capacity, authentication, application and unknown signals. They intentionally exercise the offline rules. They are small smoke cases with known keywords. They do not estimate real-world incident accuracy, severity calibration, semantic grounding or model performance.
 
-## Offline engine v3 regressions
+## Offline engine v4 regressions
+
+[The v4 tests](../tests/test_v4.py) use the [recurring storage example](../examples/recurring-storage.txt) and focused counterexamples. They check action attribution, consequences across service and time boundaries, restoration outside the ranked results, recurrence, measurement segments and sample selection. A gateway payload check compares its user message with the extended preview and confirms local-only routing. It does not call a live provider.
+
+```sh
+uv run --locked pytest -q tests/test_v4.py
+```
+
+The historical cases below retain their original expectations. They check compatibility with previous classifications and measurements. The new tests assess additional properties, including whether an explanation has evidence on both sides of an action.
+
+## Existing offline engine regressions
 
 [Engine tests](../tests/test_engine.py) check ranking, specificity, abstention, negation, severity, evidence position, long messages, parsing and directional recovery windows. [API tests](../tests/test_api.py) check masking across the preview, database, saved page and JSON export, as well as the offline HTTP boundary. These tests run as part of the existing pytest job.
 

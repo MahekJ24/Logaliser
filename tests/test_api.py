@@ -110,7 +110,7 @@ def test_offline_version_and_ranking(client, monkeypatch):
         },
     ).json()
     assessment = record["report"]["analysis"]["assessment"]
-    assert assessment["version"].startswith("3.")
+    assert assessment["version"] == "4.0.0"
     assert [r["rule"] for r in assessment["ranked"]] == ["storage", "timeout"]
     page = client.get(record["url"]).text
     assert "Offline knowledge base" in page and "Why this result?" in page

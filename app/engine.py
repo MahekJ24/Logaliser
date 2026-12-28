@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from .incident import DEPLOY, FAILED_ACTION
+from .actions import FAILED_ACTION
+from .incident import DEPLOY
 from .knowledge import KB, Category, Severity
 from .telemetry import elapsed
 
@@ -34,6 +36,8 @@ class Signal(BaseModel):
     missing: str
     recovery: str | None = None
     last_match: str = ""
+    confidence: str = ""
+    confidence_reason: str = ""
 
 
 class Milestone(BaseModel):
@@ -41,11 +45,33 @@ class Milestone(BaseModel):
     label: str
 
 
+class SignalEpisode(BaseModel):
+    rule: str
+    service: str
+    first: str
+    last: str
+    recovery: str | None = None
+    relapse_after_s: float | None = None
+    hits: list[str] = []
+
+
+class Link(BaseModel):
+    source: str
+    target: str
+    kind: str
+    explanation: str
+    confidence: str
+
+
 class Assessment(BaseModel):
     version: str
     scanned: int
     ranked: list[Signal]
     timeline: list[Milestone]
+    episodes: list[SignalEpisode] = []
+    sample_reasons: dict[str, str] = {}
+    links: list[Link] = []
+    extended_evidence: bool = False
 
 
 @dataclass
@@ -55,6 +81,7 @@ class Cluster:
     support: list[tuple[int, str]] = field(default_factory=list)
     diagnostic: set[int] = field(default_factory=set)
     recovery: int | None = None
+    episodes: list[SignalEpisode] = field(default_factory=list)
 
     @property
     def last(self) -> int:
@@ -104,51 +131,71 @@ def collect(events: list[Event]) -> dict[tuple[str, str], Cluster]:
                         (i, term)
                     )
                     seen.add(key)
+    votes = Counter(i for group in groups.values() for i, _ in group.hits)
     for group in groups.values():
-        link_context(events, group, groups)
+        link_context(events, group, votes)
     return groups
 
 
-def link_context(
-    events: list[Event], group: Cluster, groups: dict[tuple[str, str], Cluster]
-) -> None:
+def link_context(events: list[Event], group: Cluster, votes: Counter[int]) -> None:
     rule = KB.rules[group.key]
-    begin = group.hits[0][0]
-    for i in range(max(0, begin - 30), min(len(events), group.last + 31)):
-        e = events[i]
-        if (
-            e.service != events[begin].service
-            or e.level not in {"WARN", "ERROR", "INFO"}
-            or NEGATIVE.search(e.message)
-        ):
-            continue
-        if e.level in {"WARN", "ERROR"} and (
-            term := rule.matchers["diagnostic"].search(e.message)
-            or rule.matchers["support"].search(e.message)
-        ):
-            if any(
-                nearby(events, min(i, h), max(i, h))
-                for h, _ in group.hits
-                if abs(i - h) <= 30
+    # Each hit can close before the next one. Keep earlier recoveries even
+    # when the final episode is open or the signal falls outside the top three.
+    supported = set()
+    previous_recovery = None
+    for pos, (index, _) in enumerate(group.hits):
+        event = events[index]
+        prev = group.episodes[-1] if group.episodes else None
+        if prev is None or prev.recovery:
+            gap = (
+                elapsed(previous_recovery.time, event.time)
+                if previous_recovery
+                else None
+            )
+            group.episodes.append(
+                SignalEpisode(
+                    rule=group.key,
+                    service=event.service,
+                    first=event.id,
+                    last=event.id,
+                    relapse_after_s=gap,
+                )
+            )
+        else:
+            prev.last = event.id
+        group.episodes[-1].hits.append(event.id)
+        group.recovery = None
+        next_hit = group.hits[pos + 1][0] if pos + 1 < len(group.hits) else len(events)
+        for i in range(max(0, index - 30), min(len(events), index + 31)):
+            e = events[i]
+            if e.service != event.service or e.level not in {"WARN", "ERROR", "INFO"}:
+                continue
+            if e.level == "INFO":
+                if not index < i < next_hit or group.recovery is not None:
+                    continue
+                retry = i == index + 1 and votes[index] == 1 and RETRY.search(e.message)
+                if (
+                    (retry or rule.matchers["recovery"].search(e.message))
+                    and not (
+                        FAILED_ACTION.search(e.message) or NEGATIVE.search(e.message)
+                    )
+                    and nearby(events, index, i)
+                ):
+                    group.recovery = i
+                    previous_recovery = e
+                    group.episodes[-1].recovery = e.id
+            elif i not in supported and (
+                term := rule.matchers["diagnostic"].search(e.message)
+                or rule.matchers["support"].search(e.message)
             ):
-                group.support.append((i, term[0].lower()))
-                if term.re is rule.matchers["diagnostic"]:
-                    group.diagnostic.add(i)
-        if i <= group.last or e.level != "INFO" or not nearby(events, group.last, i):
-            continue
-        # A generic retry can resolve only the immediately preceding single
-        # rule. A health check or reset alone never closes an incident.
-        retry = (
-            i == group.last + 1
-            and RETRY.search(e.message)
-            and sum(g.last == group.last for g in groups.values()) == 1
-        )
-        if (
-            group.recovery is None
-            and not FAILED_ACTION.search(e.message)
-            and (retry or rule.matchers["recovery"].search(e.message))
-        ):
-            group.recovery = i
+                if not NEGATIVE.search(e.message) and nearby(
+                    events, min(i, index), max(i, index)
+                ):
+                    supported.add(i)
+                    group.support.append((i, term[0].lower()))
+                    if term.re is rule.matchers["diagnostic"]:
+                        group.diagnostic.add(i)
+    group.support.sort()
 
 
 def rank(events: list[Event], group: Cluster) -> Signal:
@@ -201,7 +248,15 @@ def rank(events: list[Event], group: Cluster) -> Signal:
             observation = f"The logs show {direct_count} report{'s' if direct_count != 1 else ''} of {rule.primary_summary}."
     if group.diagnostic:
         observation += " " + rule.diagnostic_note
+    if len(errors) >= 2 and rule.weight >= 7:
+        confidence, basis = "high", "Multiple errors matched a specific rule."
+    elif errors:
+        confidence, basis = "moderate", "An explicit error supports the diagnosis."
+    else:
+        confidence, basis = "limited", "Only warning-level evidence matched."
     return Signal(
+        confidence=confidence,
+        confidence_reason=basis,
         rule=group.key,
         service=events[index].service,
         title=title,
@@ -286,7 +341,7 @@ def milestones(events: list[Event], lead: Cluster, signal: Signal) -> list[Miles
     ]
 
 
-def assess(events: list[Event]) -> tuple[Assessment, list[str]]:
+def assess(events: list[Event]) -> Assessment:
     groups = collect(events)
     signals = [rank(events, group) for group in groups.values()]
     signals.sort(
@@ -303,20 +358,14 @@ def assess(events: list[Event]) -> tuple[Assessment, list[str]]:
         if ranked
         else []
     )
-    selected = []
-    if ranked:
-        selected.extend(ranked[0].evidence)
-        selected.extend(t.id for t in timeline if t.label != "Earlier deployment")
-        selected.extend(s.evidence[0] for s in ranked[1:])
-        selected.extend(t.id for t in timeline)
-        selected.extend(s.evidence[-1] for s in ranked[1:])
-    # Fill any remaining slots with diverse patterns, preferring recent copies.
-    priority = {"ERROR": 0, "WARN": 1, "INFO": 2}
-    unique = {
-        e.pattern: e.id for e in sorted(events, key=lambda e: priority.get(e.level, 3))
-    }
-    selected.extend(unique.values())
-    ids = set(list(dict.fromkeys(selected))[:10])
+    episodes = sorted(
+        (ep for group in groups.values() for ep in group.episodes),
+        key=lambda ep: int(ep.first[1:]),
+    )
     return Assessment(
-        version=KB.version, scanned=len(events), ranked=ranked, timeline=timeline
-    ), [e.id for e in events if e.id in ids]
+        version=KB.version,
+        scanned=len(events),
+        ranked=ranked,
+        timeline=timeline,
+        episodes=episodes,
+    )

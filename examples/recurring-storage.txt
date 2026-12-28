@@ -1,0 +1,30 @@
+2026-04-21T23:58:30Z INFO service=reports Deployment completed
+2026-04-21T23:58:34Z INFO service=reports Disk usage=63% threshold=90%
+2026-04-21T23:58:37Z INFO service=reports POST /exports 201 in 115ms
+2026-04-21T23:58:45Z WARN service=mailer DNS lookup failed
+2026-04-21T23:58:48Z INFO service=mailer DNS resolution restored
+2026-04-21T23:58:52Z INFO service=reports POST /exports 201 in 320ms
+2026-04-21T23:59:00Z WARN service=reports Disk usage=91% threshold=90%
+2026-04-21T23:59:02Z WARN service=reports Slow SQL query duration=1700ms
+2026-04-21T23:59:08Z WARN service=auth Invalid token
+2026-04-21T23:59:09Z INFO service=auth Token refreshed successfully
+2026-04-21T23:59:16Z ERROR service=reports Disk usage=100% threshold=90%
+2026-04-21T23:59:17Z ERROR service=reports PostgreSQL could not extend file: No space left on device
+2026-04-21T23:59:19Z ERROR service=reports operation=save_export Database write failed
+2026-04-21T23:59:20Z ERROR service=reports POST /exports 503 in 4900ms
+2026-04-21T23:59:23Z INFO service=mirror POST /exports 201 in 107ms
+2026-04-21T23:59:28Z ERROR service=reports POST /invoices 500 in 3200ms
+2026-04-21T23:59:30Z ERROR service=assets Upstream request timeout after 2000ms
+2026-04-21T23:59:32Z ERROR service=assets GET /images 504 in 2100ms
+2026-04-21T23:59:36Z INFO service=reports GET /health 200 in 8ms
+2026-04-21T23:59:42Z WARN service=reports Automatic recovery initiated
+2026-04-21T23:59:52Z INFO service=reports Removed expired archives size=8GiB
+2026-04-21T23:59:55Z INFO service=reports Disk usage=64% threshold=90%
+2026-04-21T23:59:57Z INFO service=reports Disk space restored
+2026-04-21T23:59:59Z INFO service=reports Connection pool reset
+2026-04-22T00:00:05Z INFO service=reports POST /exports 201 in 170ms
+2026-04-22T00:00:06Z INFO service=assets GET /images 200 in 84ms
+2026-04-22T00:00:25Z WARN service=reports Disk usage=96% threshold=90%
+2026-04-22T00:00:28Z ERROR service=reports PostgreSQL could not extend file: No space left on device
+2026-04-22T00:00:33Z ERROR service=reports POST /exports 503 in 4400ms
+2026-04-22T00:00:34Z INFO service=monitor Health check passed

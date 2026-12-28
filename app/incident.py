@@ -9,6 +9,15 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from .actions import (
+    FAILED_ACTION,
+    START,
+    Intervention,
+    action,
+    correlate,
+    measure_actions,
+)
+from .knowledge import KB
 from .telemetry import Series, elapsed, summarize
 
 if TYPE_CHECKING:
@@ -16,14 +25,6 @@ if TYPE_CHECKING:
     from .engine import Assessment
 
 DEPLOY = re.compile(r"\bdeploy(?:ment|ed)?\b", re.I)
-ACTION = re.compile(
-    r"\b(?:pool reset|pool restarted|rollback completed|rolled back|failover completed|(?:service|worker|process|server) restarted|restart completed|scaled (?:up|down)|scaling .{0,50} (?:up|down)|mitigation applied)\b",
-    re.I,
-)
-FAILED_ACTION = re.compile(
-    r"\b(?:failed|pending|attempting|cancelled|canceled|planned|scheduled|not|disabled|skipped|unsuccessful)\b",
-    re.I,
-)
 BENIGN = re.compile(
     r"\b(?:no (?:database )?errors?|no exception|deprecated|check passed|false alarm|test only)\b",
     re.I,
@@ -45,6 +46,8 @@ class Episode(BaseModel):
     seconds: float | None = None
     deployment: str | None = None
     deploy_gap_s: float | None = None
+    previous_recovery: str | None = None
+    relapse_after_s: float | None = None
 
 
 class Endpoint(BaseModel):
@@ -82,6 +85,7 @@ class Insights(BaseModel):
     state: str
     impact: Impact
     service_states: dict[str, str]
+    interventions: list[Intervention] = []
 
 
 @dataclass
@@ -127,15 +131,6 @@ def aggregate(states: list[str]) -> str:
     )
 
 
-def correlate(start: Event, end: Event) -> bool:
-    if start.service != end.service:
-        return False
-    if not start.time or not end.time:
-        return 0 < int(end.id[1:]) - int(start.id[1:]) <= 30
-    seconds = elapsed(start.time, end.time)
-    return seconds is not None and seconds <= 300
-
-
 def update_route(track: Track, event: Event, by_id: dict[str, Event]) -> bool:
     """A new 5xx after a 2xx starts a fresh episode, retaining the old one."""
     http = event.http
@@ -153,7 +148,10 @@ def update_route(track: Track, event: Event, by_id: dict[str, Event]) -> bool:
     if code >= 500:
         row.failures += 1
         if current is None or current.recovery:
-            current = Episode(first=event.id, last=event.id)
+            previous = current.recovery if current else None
+            current = Episode(first=event.id, last=event.id, previous_recovery=previous)
+            if previous:
+                current.relapse_after_s = elapsed(by_id[previous].time, event.time)
             if track.deployment and correlate(track.deployment, event):
                 current.deployment = track.deployment.id
                 current.deploy_gap_s = elapsed(track.deployment.time, event.time)
@@ -175,7 +173,9 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
     series = summarize(events)
     breaches = {line for s in series for line in s.breaches}
     # A recovery message only applies to the signal it followed.
-    recovery_for = {(r.recovery, r.last_match) for r in assessment.ranked if r.recovery}
+    recovery_for = {(r.recovery, r.last) for r in assessment.episodes if r.recovery}
+    signals = {r.recovery: r for r in assessment.episodes if r.recovery}
+    interventions = []
     phases = []
     services, operations, degraded = set(), set(), set()
     tracks = defaultdict(Track)
@@ -202,6 +202,17 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
         def record(stage: str, reason: str, event=event, svc=svc):
             phases.append(Phase(stage=stage, id=event.id, service=svc, reason=reason))
 
+        if (
+            track.started
+            and track.latest_issue
+            and event.level == "WARN"
+            and START.search(text)
+            and not FAILED_ACTION.search(text)
+            and not failed
+            and correlate(track.latest_issue, event)
+        ):
+            record("response", "Recovery work started")
+            continue
         if warning and not failed and event.operation:
             degraded.add("|".join(filter(None, (svc, event.operation))))
         if failed or (warning and not recovered):
@@ -219,6 +230,12 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
                 )
                 track.started = True
             if failed:
+                if (
+                    http
+                    and track.routes[http.route].episodes[-1].first == event.id
+                    and len(track.routes[http.route].episodes) > 1
+                ):
+                    record("relapse", f"{http.route} returned {http.status}")
                 if not track.failed or track.mitigated:
                     record(
                         "failure", f"HTTP {http.status}" if http else "Error reported"
@@ -255,19 +272,28 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
                     "recovery",
                     f"{http.route} returned {http.status}"
                     if recovered
-                    else "Matching recovery signal",
+                    else f"{('DNS' if signals[event.id].rule == 'dns' else signals[event.id].rule.capitalize())} recovery signal",
                 )
                 # A route success cannot resolve a newer non-HTTP error.
                 if not recovered or target.http is not None:
                     track.recovered = True
+            elif event.id in signals:
+                record(
+                    "restoration",
+                    f"{('DNS' if signals[event.id].rule == 'dns' else signals[event.id].rule.capitalize())} recovery signal",
+                )
             elif (
                 not track.recovered
                 and event.level == "INFO"
-                and ACTION.search(text)
                 and not FAILED_ACTION.search(text)
             ):
-                record("mitigation", "Corrective action recorded")
-                track.mitigated = True
+                if START.search(text):
+                    record("response", "Recovery work started")
+                elif item := action(event):
+                    record("mitigation", item.label)
+                    interventions.append(item)
+                    track.mitigated = True
+    measure_actions(events, series, interventions)
     endpoints = [r for track in tracks.values() for r in track.routes.values()]
     impact = Impact(
         endpoints=endpoints,
@@ -284,8 +310,41 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
         if len(ids) > 1
     ]
     states = {svc: track.state() for svc, track in tracks.items()}
+    # One recovered signal must not clear a separate unresolved failure.
+    restored = {ep.service for ep in assessment.episodes if ep.recovery}
+    measurements = {(s.scope, s.name): s.points for s in series}
+    for ep in assessment.episodes:
+        metric = KB.rules[ep.rule].metric
+        if (
+            states[ep.service] == "observed"
+            and not ep.recovery
+            and (ep.service in restored or metric)
+            and any(by_id[id].level == "ERROR" and not by_id[id].http for id in ep.hits)
+        ):
+            # A matching HTTP success plus a resource drop across the failure
+            # corroborates improvement, even without a literal recovery phrase.
+            points = measurements.get((ep.service, metric), [])
+            if points and any(
+                row.episodes
+                and row.episodes[-1].recovery
+                and correlate(by_id[ep.last], by_id[row.episodes[-1].recovery])
+                for row in tracks[ep.service].routes.values()
+            ):
+                latest = points[-1]
+                if (
+                    correlate(by_id[ep.last], by_id[latest.id])
+                    and (latest.limit is None or latest.value <= latest.limit)
+                    and any(
+                        p.value > latest.value
+                        and (p.id == ep.last or correlate(by_id[p.id], by_id[ep.last]))
+                        for p in points
+                    )
+                ):
+                    continue
+            states[ep.service] = "partial"
     return Insights(
         series=series,
+        interventions=interventions,
         phases=phases,
         impact=impact,
         state=aggregate(list(states.values())),

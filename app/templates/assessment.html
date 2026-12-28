@@ -1,8 +1,8 @@
-{% set lead = v3.ranked[0] %}
+{% set lead = assessment.ranked[0] %}
 <div class="finding-grid">
   <div>
     <h3>{{ lead.title }}</h3>
-    <div class="summary">{{ f.category|capitalize }} signal · {% if lead.service %}{{lead.service}} · {% endif %} {{ lead.matches }} matching {{ 'event' if lead.matches == 1 else 'events' }}</div>
+    <div class="summary">{{ f.category|capitalize }} signal · {% if lead.service %}{{lead.service}} · {% endif %} {{ lead.matches }} matching {{ 'event' if lead.matches == 1 else 'events' }}{% if lead.confidence %} · {{lead.confidence}} confidence{% endif %}</div>
     <p>{{ f.hypothesis }}</p>
     <div class="citations">Evidence
       {% for id in lead.evidence %}<a href="#{{ id }}">{{ id }} ↘</a>{% endfor %}
@@ -14,7 +14,7 @@
   </div>
   <aside class="trace">
     <small>Key evidence</small>
-    {% for step in v3.timeline %}
+    {% for step in assessment.timeline %}
     {% set e = by_id[step.id] %}
     <a href="#{{ step.id }}" class="step" title="{{ e.message }}">
       <span class="marker {{ e.level }}"></span>
@@ -26,11 +26,11 @@
   </aside>
 </div>
 <details class="ranking">
-  <summary>Why this result? · {{ v3.ranked|length }} ranked {{ 'match' if v3.ranked|length == 1 else 'matches' }}</summary>
-  {% for s in v3.ranked %}
+  <summary>Why this result? · {{ assessment.ranked|length }} ranked {{ 'match' if assessment.ranked|length == 1 else 'matches' }}</summary>
+  {% for s in assessment.ranked %}
   <div class="ranked">
     <div class="line"><b>{{ loop.index }}. {{ s.title }}{% if s.service %} · {{s.service}}{% endif %}</b><span>{{ s.score }} points</span></div>
-    <p>Matched <code>{{ s.term }}</code> at <a href="#{{s.evidence[0]}}">{{s.evidence[0]}}</a>. {{ s.reason }}
+    <p>Matched <code>{{ s.term }}</code> at <a href="#{{s.evidence[0]}}">{{s.evidence[0]}}</a>. {{ s.reason }}{% if s.confidence %} {{s.confidence|capitalize}} confidence. {{s.confidence_reason}}{% endif %}
     {% if s.recovery %}Recovery signal at <a href="#{{s.recovery}}">{{s.recovery}}</a>.{% endif %}</p>
     <div class="summary">{% for name,points in s.points.items() %}{{ name|capitalize }} {{ '%+d'|format(points) }}{{ ' · ' if not loop.last }}{% endfor %}</div>
     {% if not loop.first %}<p>{{s.observation}} {{s.check}}</p>{% endif %}

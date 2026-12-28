@@ -7,9 +7,10 @@ flowchart TD
     A[Browser or local client] --> B[Request limits and consent]
     B --> C[Parse, mask and group]
     C --> R[Match and rank offline rules]
-    R --> D[Select evidence]
     R --> S[Measurements, lifecycle and impact]
-    S --> J
+    S --> X[Correlate actions and outcomes]
+    X --> D[Select evidence]
+    X --> J
     D --> E[Preview]
     D --> F[Selected routes]
     F --> G[Offline rules]
@@ -27,8 +28,8 @@ flowchart TD
 1. [HTTP layer](../app/main.py) enforces content type, body bounds and strict request validation. Unconfigured routes reject the whole job before any outbound calls. The sample page uses offline rules and does not write to history.
 2. [Analysis](../app/analysis.py) assigns IDs using the original line numbers. Blank lines are skipped. Plain lines, optional bracketed levels, timestamped text and JSON Lines are accepted. JSON objects can use `message` or `msg`, `level`, `severity` or `loglevel`, and `timestamp` or `time`. The parser handles common Compose prefixes, syslog-style timestamps, bracketed thread labels and the ERR abbreviation. Unrecognized lines remain visible under OTHER. Offset-aware timestamps become UTC. Naive timestamps retain their local value. The event table preserves file order.
 3. Messages pass through masking before grouping. The pattern key combines level and message after replacing selected identifiers, durations and long numbers. Count is the frequency across the whole input. A repeated event keeps its own line and shares a count with its group.
-4. [Offline engine v3](offline-engine.md) scans the full parsed input before sampling. It prioritizes evidence for the leading diagnosis, impact and recovery, then competing matches and context. Remaining space goes to varied patterns. The sample contains up to ten events in file order and at most 180 message characters per event. Preview uses the same [sample function](../app/findings.py). The timeline strip shows the first 60 events in order. Bar height represents severity, not elapsed time.
-   [Measurement extraction](../app/telemetry.py) and [incident reconstruction](../app/incident.py) use all parsed events. Their structured results stay in the report and do not expand the model prompt. Sanitized service and operation tags, query-free HTTP paths and numerical observations can be stored separately from the message. Paths and tags can still contain personal information.
+4. [Offline engine v4](offline-engine.md) scans the full parsed input before sampling. It prioritizes evidence for the leading diagnosis, impact and recovery, then competing matches and context. Remaining space goes to varied patterns. The sample contains up to ten events by default or sixteen with extended evidence. Events stay in file order with at most 180 message characters each. Preview uses the same [sample function](../app/findings.py). The timeline strip shows the first 60 events in order. Bar height represents severity, not elapsed time.
+   [Measurement extraction](../app/telemetry.py) and [incident reconstruction](../app/incident.py) use all parsed events. The [correlation pass](../app/correlation.py) builds report evidence links. Extended evidence includes only roles and selected links alongside the sampled events. Sanitized service and operation tags, query-free HTTP paths and numerical observations can be stored separately from the message. Paths and tags can still contain personal information.
 5. [Provider adapters](../app/providers.py) dispatch selected requests concurrently. The default transport ignores environment proxies and refuses redirects. Each request has a 100-second outer deadline and a 64 KiB response limit. Individual provider errors keep the rest of the investigation usable.
 6. A finding contains a category, severity, hypothesis, two evidence slots, one next check and missing information. Both slots must cite IDs from the sample. Free text references matching `L<number>` are checked too. This verifies membership only. An existing line may be irrelevant, and a plausible inference may be wrong.
 7. [Persistence](../app/storage.py) stores a UUID, UTC creation time, summary title and JSON snapshot. The first startup runs the [Alembic migration](../migrations/versions/001_reports.py) automatically. Keep one server worker. Back up the database with the app stopped before changing versions. New snapshot fields should provide defaults or migrate existing reports.

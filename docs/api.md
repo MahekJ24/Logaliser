@@ -24,6 +24,7 @@ curl -fsS http://127.0.0.1:8000/api/reports \
 | --- | --- | --- |
 | logs | Nonempty string with at least one nonblank line | Required |
 | routes | One to three distinct entries from `mock`, `gateway`, `ollama`, `gemini`, `openai` | `["mock"]` |
+| extended_evidence | Include up to 16 events with roles and links instead of the default 10 | `false` |
 | allow_hosted | Boolean granting hosted access for this investigation | `false` |
 | allow_fallback | Boolean enabling gateway substitution, requires gateway selection | `false` |
 
@@ -63,7 +64,7 @@ Use `analysis.events` for the full masked messages behind timeline and secondary
 
 ## V3.1 incident details
 
-New reports include `analysis.insights`. Older snapshots may have a null value or omit the property. The preview and inference schema are unchanged. The event log gains `service`, `operation`, `measurements` and an optional `http` object with method, path and numeric status. Line IDs refer to the full event log, including lines outside the inference sample.
+New reports include `analysis.insights`. Older snapshots may have a null value or omit the property. The default preview and inference response schema remain compatible. The event log gains `service`, `operation`, `measurements` and an optional `http` object with method, path and numeric status. Line IDs refer to the full event log, including lines outside the inference sample.
 
 | Field under `analysis.insights` | Contents |
 | --- | --- |
@@ -78,7 +79,29 @@ New reports include `analysis.insights`. Older snapshots may have a null value o
 For example, `10:01:02 ERROR POST /jobs 503` followed by `10:01:07 INFO POST /jobs 201` yields the following episode.
 
 ```json
-{"first":"L1","last":"L1","failures":1,"recovery":"L2","seconds":5.0,"deployment":null,"deploy_gap_s":null}
+{"first":"L1","last":"L1","failures":1,"recovery":"L2","seconds":5.0,"deployment":null,"deploy_gap_s":null,"previous_recovery":null,"relapse_after_s":null}
 ```
 
 Use `analysis.assessment.ranked[].service` and `last_match` to relate a finding to its service and final dictionary hit. See [the engine guide](offline-engine.md) for scope, unit and correlation rules.
+
+## V4 report fields
+
+Pass the same `extended_evidence` value to preview and report creation. It defaults to false. True adds `context.role` and `context.links` to each preview event and raises the limit to 16. No credentials, consent or routing settings are inferred from this option. For example, a matching 2xx can carry the following context.
+
+```json
+{"role":"Route recovery","links":[{"source":"L1","kind":"http_recovery","confidence":"observed"}]}
+```
+
+Read these properties under `report.analysis`. Older snapshots may omit them.
+
+| Property | Contents |
+| --- | --- |
+| `assessment.episodes[]` | Rule and service, first and last IDs, matching IDs, optional recovery ID and seconds since a previous recovery |
+| `assessment.links[]` | Source and target line IDs, kind, explanation and confidence |
+| `assessment.ranked[]` | Adds `confidence` and `confidence_reason`. Ranking points and severity are independent. |
+| `assessment.sample_reasons`, `extended_evidence` | ID-to-reason map and the selected sampling mode under assessment |
+| `insights.interventions[]` | Action ID, label, service, optional removed amount and bytes, metric, bracket readings, effect and rebound |
+| `insights.series[]` | Adds `peak_multiple` and `segments` with start, end, direction, delta, elapsed seconds, rate and boundary IDs |
+| `insights.impact.endpoints[].episodes[]` | Adds `previous_recovery` and `relapse_after_s` for repeat failures |
+
+The six original state values remain valid. The phase list can also include `response`, `restoration` and `relapse`. Null timing indicates insufficient or incompatible clocks. See [the interpretation guide](offline-engine.md) for limitations.

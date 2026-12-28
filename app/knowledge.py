@@ -41,6 +41,13 @@ class Rule(BaseModel):
     exclude: list[str] = []
     support: list[str] = []
     recovery: list[str] = []
+    consequences: list[str] = []
+    consequence_note: str = Field(default="", max_length=160)
+    actions: list[str] = []
+    action_label: str = Field(default="", max_length=64)
+    metric: Literal[
+        "", "pool_pct", "disk_pct", "memory_pct", "queue_depth", "cpu_pct"
+    ] = ""
     observation: str = Field(min_length=1, max_length=200)
     check: str = Field(min_length=1, max_length=500)
     missing: str = Field(min_length=1, max_length=500)
@@ -58,11 +65,17 @@ class Rule(BaseModel):
             self.exclude,
             self.support,
             self.recovery,
+            self.actions,
+            self.consequences,
         ):
             if any(not w or len(w) > 120 for w in words) or len(
                 set(w.casefold() for w in words)
             ) != len(words):
                 raise ValueError("Use unique nonempty terms up to 120 characters")
+        if not (bool(self.actions) == bool(self.action_label) == bool(self.metric)):
+            raise ValueError("Actions require a label and a measurement")
+        if bool(self.consequences) != bool(self.consequence_note):
+            raise ValueError("Consequences need an explanation")
         if not set(self.primary).issubset(self.terms):
             raise ValueError("Primary terms must be a subset of terms")
         if bool(self.diagnostic) != bool(self.diagnostic_note):
@@ -83,6 +96,8 @@ class Rule(BaseModel):
                 "support",
                 "diagnostic",
                 "recovery",
+                "actions",
+                "consequences",
             )
         }
 
@@ -104,7 +119,7 @@ class Rule(BaseModel):
 
 class Dictionary(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    version: str = Field(pattern=r"^3\.\d+\.\d+$")
+    version: str = Field(pattern=r"^4\.\d+\.\d+$")
     rules: dict[str, Rule] = Field(min_length=1)
 
     @model_validator(mode="after")

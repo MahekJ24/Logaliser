@@ -21,7 +21,7 @@
 <div class="sub">
 {{ 'Hosted inference allowed' if report.allow_hosted else 'Local only' }} <b>·</b>
 {{ 'Gateway fallback enabled' if report.allow_fallback else 'Fallback off' }} <b>·</b>
-{{ a.evidence|length }} sampled events <b>·</b> {{a.masked}} {{ 'line' if a.masked==1 else 'lines' }} masked
+{{ a.evidence|length }} sampled events{% if assessment and assessment.extended_evidence %} with context{% endif %} <b>·</b> {{a.masked}} {{ 'line' if a.masked==1 else 'lines' }} masked
 {% if a.levels.get('OTHER') %}<b>·</b> {{a.levels.OTHER}} without a recognized level{% endif %}
 </div>
 <section class="metrics card">
@@ -40,11 +40,11 @@
 {% for r in report.results %}
 {% set f=r.finding %}
 <article class="card">
-<div class="line"><span class="route">{{icon('M4 7h16v10H4z M8 11h1 M8 14h5')}}{{labels[r.route]}}{% if r.route=='mock' and v3 %} · v{{ v3.version }} · {{ v3.scanned }} scanned{% elif r.route!='mock' %} · {{r.model}}{% endif %}</span>
+<div class="line"><span class="route">{{icon('M4 7h16v10H4z M8 11h1 M8 14h5')}}{{labels[r.route]}}{% if r.route=='mock' and assessment %} · v{{ assessment.version }} · {{ assessment.scanned }} scanned{% elif r.route!='mock' %} · {{r.model}}{% endif %}</span>
 {% if f and r.provider!='mock' %}<span class="badge {{ f.severity }}">{{f.severity}} severity</span>{% endif %}</div>
 {% if r.error %}<h3>Investigation incomplete</h3><p>{{r.error}}</p>
 {% elif r.provider=='mock' %}<h3>Gateway schema check passed</h3><p>The mock returned valid fields and evidence IDs. It does not interpret log content.</p>
-{% elif r.route=='mock' and v3 and v3.ranked %}
+{% elif r.route=='mock' and assessment and assessment.ranked %}
 {% include "assessment.html" %}
 {% else %}
 <h3>{{f.category|capitalize}} {{ 'signal' if r.route=='mock' else 'hypothesis' }}</h3>
@@ -85,9 +85,10 @@
 <dialog id="editor">
 <div class="line"><h2>New investigation</h2><button class="close plain" aria-label="Close">×</button></div>
 <form id="job">
-<div class="line"><label class="upload">Choose file<input id="file" type="file" accept=".txt,.log,.jsonl"></label>
-<button type="button" id="example" class="plain">Use sample</button></div>
+<div class="line samples"><label class="upload">Choose file<input id="file" type="file" accept=".txt,.log,.jsonl"></label>
+<button type="button" id="example" class="plain">Use sample</button><button type="button" class="plain" id="recurring">Try recurring failure</button></div>
 <textarea id="logs" required aria-label="Log input" placeholder="Paste text or JSON lines here…"></textarea>
+<template id="recurringData">{{recurring}}</template>
 <template id="exampleData">{{demo}}</template>
 <p class="note">Up to 256 KiB, 2,000 lines, 4,096 characters per line. Remove secrets first. Parsed events and results are saved in local SQLite.</p>
 <h3>Inference routes</h3>
@@ -95,6 +96,8 @@
 <div class="routes">{% for name,label in labels.items() %}
 <label><input type="checkbox" name="route" value="{{name}}" {{'checked' if name==default}} {{'disabled data-unavailable' if name not in options}}> {{label}}
 {% if name in options and name!='mock' %}<small>{{options[name].model}}</small>{% endif %}</label>{% endfor %}</div>
+<label><input type="checkbox" id="extended"> Extended evidence · up to 16 events with timeline roles and links</label>
+<p class="note">The default sample uses up to 10 events. Offline rules always analyze every line. Preview the selected evidence before sharing with a model.</p>
 <label id="fallbackRow"><input type="checkbox" id="fallback"> Allow gateway fallback within policy</label>
 <label id="hostedRow"><input type="checkbox" id="hosted"> Allow hosted processing of sampled events for this run</label>
 <button type="button" class="plain" id="preview">Preview sampled data ↓</button>

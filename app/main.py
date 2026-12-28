@@ -15,6 +15,7 @@ from .storage import ROOT, Store
 
 TEMPLATES = Jinja2Templates(directory=ROOT / "app/templates")
 DEMO = (ROOT / "examples/checkout.txt").read_text()
+RECURRING = (ROOT / "examples/recurring-storage.txt").read_text()
 LABELS = {
     "mock": "Offline rules",
     "gateway": "LLM Gateway",
@@ -91,10 +92,11 @@ def create_app() -> FastAPI:
                 "report": current,
                 "kb": KB,
                 "by_id": {event.id: event for event in current.analysis.events},
-                "v3": current.analysis.assessment,
+                "assessment": current.analysis.assessment,
                 "a": current.analysis,
                 "key": key,
                 "demo": DEMO,
+                "recurring": RECURRING,
                 "recent": app.state.store.recent(),
                 "options": options,
                 "labels": LABELS,
@@ -147,7 +149,7 @@ def create_app() -> FastAPI:
     async def preview(request: Request):
         job = await submission(request)
         try:
-            return sample(analyze(job.logs))
+            return sample(analyze(job.logs, extended_evidence=job.extended_evidence))
         except ValueError:
             raise HTTPException(
                 422, "Check line count, size and private key blocks."

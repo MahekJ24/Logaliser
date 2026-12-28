@@ -1,4 +1,4 @@
-# Offline investigation engine v3
+# Offline investigation engine v4
 
 Choose **Offline rules** in a new investigation. The engine evaluates the sanitized input before a model sample exists. It operates with no external services, embeddings, downloads or training step. The server loads [knowledge.toml](../app/knowledge.toml) at startup using Python's standard TOML reader and a [validated schema](../app/knowledge.py).
 
@@ -20,7 +20,37 @@ The storage rule recognizes `no space left` and outranks the generic database ru
 2. [Scan and rank](../app/engine.py) each WARN and ERROR message, including normalized FATAL and CRITICAL events. Split clauses at commas, semicolons, newlines, “but” and “however”. Ignore recognized negation, healthy and deprecation phrases. Context can come from informational events. OTHER rows remain visible for manual review.
 3. In each clause the most specific rule wins by weight, then matched phrase length and rule ID. Count a rule at most once per event. Multiple clauses can contribute independent signals. Aggregate by service and rule within the submission.
 4. Give priority to designated primary evidence, then matching errors, then more recent lines. Prefer independent diagnostic clues over another copy of the same error. The leading finding cites one or two IDs. Secondary matches are visible in **Why this result?**.
-5. Reserve sample space for the strongest evidence and incident timeline, then competing signals and diverse patterns. Restore file order. The sample contains at most ten events with 180 message characters each. For a late primary match in a long line the excerpt shifts to keep the term visible. A provider sees the same event data as the preview. Only the offline engine evaluates entire messages.
+5. [Reconstruct each service](../app/incident.py) and match [corrective actions](../app/actions.py) to their own measurements. Generate [evidence links and a summary](../app/correlation.py) before allocating model input. Provider citations must stay within the previewed selection.
+
+### Sampling and preview
+
+The default budget is ten events. **Extended evidence** increases it to sixteen and attaches a role and up to three incoming links to each selected line. Only links between selected IDs are eligible. The extended preview and the model user message have the same content. Changing the selection resets hosted consent and fallback in the browser.
+
+Keep primary citations first. Prioritize a measured intervention with its adjacent readings, the most relevant route episode and a recovery in another service. Where space permits, add rebounds, signal restorations, possible consequences, open routes, latency peaks, escalation, ranked alternatives and diverse context. Selection is deterministic and returned in file order. The report records a reason per sampled line. A capped preview can omit context even in extended mode.
+
+Each excerpt contains up to 180 message characters. The window can move to include a late matching term. Offline analysis reads every parsed event, including lines outside the preview.
+
+### Episode history and evidence links
+
+Dictionary hits group by service and rule. A qualifying restoration closes that episode. A later match starts another. Ranking uses the final episode for its recovery discount. Older recoveries stay in the history. The dashboard shows the full scrollable phase list and separates recovery work starting, completed actions, restoration signals, route successes and relapses.
+
+Events are nodes identified by their physical line IDs. Each link in the report has a source, target, explanation and confidence label.
+
+| Relationship | Evidence required |
+| --- | --- |
+| Possible cause | An active rule and a later error matching a configured consequence in the same service and correlation window. This yields moderate support. |
+| Possible HTTP impact | A nearby error followed by a 5xx on the same service. Support is limited because requests can overlap. |
+| Observed | Explicit recovery, recurrence, a paired HTTP response or a directly measured change. These links describe sequence. |
+
+Diagnosis confidence is a separate heuristic. Multiple errors on a rule of weight seven or more give high confidence. Other matching errors give moderate confidence. Warnings alone give limited confidence. The labels are uncalibrated. Confirm suspected dependencies with traces, database diagnostics or resource metrics.
+
+### Actions and outcomes
+
+Configure a rule's `actions`, `action_label` and `metric` together. Use `consequences` and `consequence_note` to describe candidate mechanisms. The engine matches these phrases literally. The initial rules cover storage, pool pressure, memory, DNS and connectivity.
+
+A start message only records response work. Eligible completed actions need an active incident. For a measured effect, compare consecutive readings of the same resource in the same service across one matching action. Missing or ambiguous brackets leave the effect unverified. An adverse change or unchanged reading stays visible. Cleanup sizes recognize decimal and binary units. After a decrease, the engine records a rebound when the resource crosses an explicit threshold again or reaches its prior value within the forward window. A later pool reset cannot explain an earlier disk change.
+
+The code tracks measurement scope by service. Multiple filesystems, processes or database pools on a single service can share a scope. Split such inputs before drawing conclusions. The measurements alone cannot establish which process consumed the storage.
 
 ### Ranking
 
@@ -32,7 +62,7 @@ The storage rule recognizes `no space left` and outranks the generic database ru
 | Each distinct nearby supporting or diagnostic phrase | +1, capped at +2 |
 | A qualifying recovery signal after the last matching event | −6 |
 
-A score orders candidates within this report. It is not a probability. Ties favor greater specificity, then the later match, then the rule ID. The engine keeps up to three candidates. With no eligible rule, the finding has unknown category and severity. Its line is shown as context.
+A score orders candidates within this report. It is not a probability. Ties favor greater specificity, then the later match, then the rule ID. The dashboard ranks up to three candidates. Every matching rule retains its own episode history. With no eligible rule, the finding has unknown category and severity. Its line is shown as context.
 
 ### Severity and recovery
 
@@ -44,7 +74,7 @@ The timeline can include a prior deployment, a nearby HTTP failure, a pool reset
 
 ## Extend the dictionary
 
-Browse the current configuration with **Knowledge base**. To change it, edit the server-side TOML, bump the version within major version 3 and restart. The browser is read-only. Each rule has a stable lowercase identifier.
+Browse the current configuration with **Knowledge base**. To change it, edit the server-side TOML, bump the version within major version 4 and restart. The browser is read-only. Each rule has a stable lowercase identifier.
 
 ```toml
 [rules.queue]
@@ -73,13 +103,13 @@ uv run python -m evaluations.run
 
 Existing snapshots preserve their original results. Re-submit a sanitized original log to analyze it with the current dictionary. The engine cannot guarantee complete masking or infer a definitive root cause from keyword matches.
 
-## Measurements and trends in v3.1
+## Measurements and trends
 
 [Telemetry parsing](../app/telemetry.py) reads known values on each event. It accepts labelled percentages for CPU, memory, disk, pool usage and error rate. It also recognizes active and unreleased connections, pool size, queue depth, HikariCP pool statistics, and memory or disk usage with a same-line binary limit. For example, `memory used=512MiB limit=1GiB` yields 50%. Missing units and impossible ratios are skipped. Unreleased percentage uses the latest valid nonzero pool size for the same service, and records the source line. Separate pools sharing one service tag can be confused.
 
 Durations use milliseconds. Request latency, p95, p99, SQL query, connection acquisition and timeout measurements have separate series. The text parser accepts labelled seconds, milliseconds and microseconds. Flat numeric JSON fields such as `cpu_pct`, `queue_depth`, `duration_ms` and `p99_ms` work alongside message text. Text takes precedence for duplicate metrics. A threshold breach requires a single explicit compatible limit on the same line, one eligible metric and a value strictly above that limit.
 
-Series follow input order. Service is the main scope. HTTP latency and percentile series also use the method and query-free path. A single reading has insufficient history. Equal readings are steady. A positive interior peak at least three times each neighbour is a spike. Otherwise a nondecreasing series rises, a nonincreasing one falls, and other sequences are variable. The longest strictly increasing run of three or more readings is retained even after a recovery. These rules describe changes without assuming a baseline, sample interval or cause. Repeats group normalized warnings and failures within the same service, operation, route and HTTP status.
+Series follow input order. Service is the main scope. HTTP latency and percentile series also use the method and query-free path. A single reading has insufficient history. Equal readings are steady. A positive interior peak at least three times each neighbour is a spike. Otherwise a nondecreasing series rises, a nonincreasing one falls, and other sequences are variable. The longest strictly increasing run of three or more readings is retained even after a recovery. These rules describe changes without assuming a baseline, sample interval or cause. V4 also records rising, falling and steady runs. Consecutive runs share a turning point. A rate uses the net change divided by positive elapsed seconds, with percentages expressed as percentage points. Missing or reversed clocks suppress rates. The peak multiple uses the first reading as baseline and is unavailable for a zero baseline. Repeats group normalized warnings and failures within the same service, operation, route and HTTP status.
 
 ## Lifecycle and observed impact
 
@@ -91,8 +121,8 @@ Series follow input order. Service is the main scope. HTTP latency and percentil
 | Escalation | Second warning or breach before a failure |
 | Failure | HTTP 5xx or an eligible error outside a parsed HTTP response |
 | Mitigation | A nearby corrective action such as a recorded reset or completed rollback |
-| Recovery | A matching 2xx or a qualifying recovery for a ranked signal |
+| Recovery | A matching 2xx or a qualifying recovery for any matched rule |
 
-A missing stage stays absent. Deployment timing is context. A reset alone cannot verify recovery. Each endpoint episode starts with a 5xx. A subsequent 2xx must match service, method and exact path. Another 5xx after a recovery creates a new episode. Client errors are counted separately. A successful health probe on another route cannot close the failed request. Mixed outcomes produce partial recovery. The UI shows the latest episode per failed route, while the JSON includes every episode.
+A missing stage stays absent. Deployment timing is context. A reset alone cannot verify recovery. Each endpoint episode starts with a 5xx. A subsequent 2xx must match service, method and exact path. Another 5xx after a recovery creates a new episode. Client errors are counted separately. A successful health probe on another route cannot close the failed request. Mixed outcomes produce partial recovery. Both the dashboard and JSON expose each episode. The service filter applies to lifecycle events only.
 
-The lifecycle uses a forward window of five minutes from both the first and last failures for a 2xx. When either timestamp is missing, it uses up to 30 physical lines and leaves the duration unknown. Reversed or incompatible clocks cannot produce a duration. Common access logs with a dated offset are supported. The evidence ranking above also imposes its own 30-event bound. A first success measures the observed interval only. Logs may omit requests, duplicate retries or mix independent failures, so counts cannot establish unique users, actual downtime or sustained recovery.
+The lifecycle uses a forward window of five minutes from both the first and last failures for a 2xx. When either timestamp is missing, it uses up to 30 physical lines and leaves the duration unknown. Reversed or incompatible clocks cannot produce a duration. Common access logs with a dated offset are supported. The evidence ranking above also imposes its own 30-event bound. If an explicit resource failure remains unresolved, a route success alone can leave the service in partial recovery. A nearby decrease across the resource failure, within any threshold on the final reading, can corroborate a matching route success. A first success measures the observed interval only. Logs may omit requests, duplicate retries or mix independent failures, so counts cannot establish unique users, actual downtime or sustained recovery.

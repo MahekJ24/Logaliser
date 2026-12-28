@@ -7,7 +7,7 @@
     <details class="ranked">
       <summary>{{rule.title}} <span class="summary">{{rule.category}} · weight {{rule.weight}}</span></summary>
       <p>{{rule.observation}} {{rule.check}}</p>
-      {% for label,words in [('Keywords',rule.terms),('Suffixes',rule.suffixes),('Strong evidence',rule.primary),('Requires one of',rule.requires),('Exclude',rule.exclude),('Supporting clues',rule.support),('Diagnostic clues',rule.diagnostic),('Recovery',rule.recovery)] %}
+      {% for label,words in [('Keywords',rule.terms),('Suffixes',rule.suffixes),('Strong evidence',rule.primary),('Requires one of',rule.requires),('Exclude',rule.exclude),('Supporting clues',rule.support),('Diagnostic clues',rule.diagnostic),('Recovery',rule.recovery),('Possible effects',rule.consequences),('Corrective actions',rule.actions)] %}
       {% if words %}<div class="lexicon"><small>{{label}}</small>{{words|join(' · ')}}</div>{% endif %}
       {% endfor %}
     </details>

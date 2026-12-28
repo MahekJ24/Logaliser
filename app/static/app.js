@@ -8,6 +8,7 @@ const {
   editor,
   job,
   hosted,
+  extended,
   fallback,
   run,
   sample,
@@ -63,9 +64,26 @@ function resetConsent() {
 }
 resetConsent();
 logs.oninput = resetConsent;
+extended.onchange = resetConsent;
 document
   .querySelectorAll("[name=route]")
   .forEach((box) => (box.onchange = resetConsent));
+byId("recurring").onclick = () => {
+  logs.value = byId("recurringData").content.textContent;
+  resetConsent();
+};
+const scope = byId("timelineService");
+if (scope) {
+  const phases = [...document.querySelectorAll(".phase")];
+  scope.onchange = () => {
+    let total = 0;
+    for (const phase of phases) {
+      phase.hidden = !!scope.value && scope.value !== phase.dataset.svc;
+      if (!phase.hidden) total++;
+    }
+    byId("phaseCount").textContent = total + " of " + phases.length + " events";
+  };
+}
 byId("example").onclick = () => {
   logs.value = byId("exampleData").content.textContent;
   resetConsent();
@@ -110,6 +128,7 @@ async function submit(preview) {
         allow_hosted: hosted.checked,
         allow_fallback: fallback.checked,
       };
+  body.extended_evidence = extended.checked;
   for (const field of job.elements) field.disabled = true;
   run.textContent = preview ? "Preparing preview…" : "Investigating…";
   try {

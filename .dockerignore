@@ -5,6 +5,7 @@
 !app/**
 !examples/
 !examples/checkout.txt
+!examples/recurring-storage.txt
 !migrations/
 !migrations/**
 **/__pycache__/

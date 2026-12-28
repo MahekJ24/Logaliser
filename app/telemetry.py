@@ -242,11 +242,61 @@ def longest_rise(points: list[Reading]) -> Increase | None:
     return best
 
 
+class Segment(BaseModel):
+    first: str
+    last: str
+    direction: str
+    start: float
+    end: float
+    delta: float
+    seconds: float | None
+    rate_per_second: float | None
+
+
+def segments(points: list[Reading], times: dict[str, str]) -> list[Segment]:
+    """Consecutive runs share the turning point. Invalid clocks never give rates."""
+    runs = []
+    first = 0
+    valid = True
+
+    def direction_of(a, b):
+        if a.value == b.value:
+            return "steady"
+        return "rising" if b.value > a.value else "falling"
+
+    for index in range(1, len(points)):
+        a, b = points[index - 1], points[index]
+        shape = direction_of(a, b)
+        valid = valid and elapsed(times[a.id], times[b.id]) is not None
+        if index + 1 < len(points) and shape == direction_of(b, points[index + 1]):
+            continue
+        start = points[first]
+        delta = round(b.value - start.value, 6)
+        seconds = elapsed(times[start.id], times[b.id]) if valid else None
+        runs.append(
+            Segment(
+                first=start.id,
+                last=b.id,
+                start=start.value,
+                end=b.value,
+                direction=shape,
+                delta=delta,
+                seconds=seconds,
+                rate_per_second=round(delta / seconds, 6) if seconds else None,
+            )
+        )
+        valid = True
+        first = index
+    return runs
+
+
 class Series(BaseModel):
     name: str
     scope: str
     points: list[Reading]
     trend: str
+    segments: list[Segment] = []
+    peak_multiple: float | None = None
     rise: Increase | None = None
     peak: Reading
     breaches: list[str]
@@ -271,6 +321,7 @@ def direction(points: list[Reading]) -> str:
 
 
 def summarize(events: list[Event]) -> list[Series]:
+    times = {e.id: e.time for e in events}
     groups = defaultdict(list)
     capacity = {}
     for event in events:
@@ -285,7 +336,7 @@ def summarize(events: list[Event]) -> list[Series]:
         # Only bind an explicit limit when both metric and unit are unambiguous.
         bounds = LIMIT.findall(event.message)
         bound = bounds[0] if len(bounds) == 1 else None
-        times = [name for name in values if name.endswith("_ms")]
+        durations = [name for name in values if name.endswith("_ms")]
         pct = [
             name
             for name in values
@@ -300,7 +351,7 @@ def summarize(events: list[Event]) -> list[Series]:
                 number, unit = bound
                 if unit == "%" and pct == [name] and float(number) <= 100:
                     limit = float(number)
-                elif unit != "%" and times == [name]:
+                elif unit != "%" and durations == [name]:
                     limit = milliseconds(number, unit)
             groups[target, name].append(
                 Reading(
@@ -318,6 +369,10 @@ def summarize(events: list[Event]) -> list[Series]:
             scope=scope,
             points=points,
             trend=direction(points),
+            segments=segments(points, times),
+            peak_multiple=round(max(p.value for p in points) / points[0].value, 2)
+            if points[0].value and len(points) > 1
+            else None,
             rise=longest_rise(points),
             peak=max(points, key=lambda p: p.value),
             breaches=[
