@@ -14,6 +14,12 @@ uv run --locked python -m evaluations.run
 
 The [50 synthetic fixtures](../evaluations/cases.json) cover database, network, capacity, authentication, application and unknown signals. They intentionally exercise the offline rules. They are small smoke cases with known keywords. They do not estimate real-world incident accuracy, severity calibration, semantic grounding or model performance.
 
+## Offline engine v3 regressions
+
+[Engine tests](../tests/test_engine.py) check ranking, specificity, abstention, negation, severity, evidence position, long messages, parsing and directional recovery windows. [API tests](../tests/test_api.py) check masking across the preview, database, saved page and JSON export, as well as the offline HTTP boundary. These tests run as part of the existing pytest job.
+
+To validate a dictionary change, add a positive example, a negative control containing a similar word and a case with a competing category. Check the selected rule and the actual cited line. Keep examples used for tuning separate from independently labelled performance evaluations.
+
 ## Evaluate a configured model
 
 Configure an authorized local model following the [provider guide](providers.md). Start with one request. Each case makes one client request on the selected route. The runner keeps hosted consent and fallback disabled and does not save Logaliser reports. The gateway can still record request metadata and apply its own limits.

@@ -44,3 +44,19 @@ A 201 response includes the report `id`, relative page `url` and `report`. Inspe
 | DELETE | `/api/reports/{id}` | 204 after deleting the local record |
 
 Unknown reports return 404. Cross-origin writes return 403. An oversized request envelope returns 413, an unsupported media type 415 and invalid submissions 422. Log text is bounded to 256 KiB in UTF-8, 2,000 physical lines and 4,096 characters per line. The complete JSON envelope is limited to 525,312 bytes. Files selected in the UI are read locally as text and posted as JSON.
+
+## V3 report additions
+
+Continue to use `"routes":["mock"]` for the offline engine. The name is retained for existing clients. It is separate from gateway mock inference. The primary result is still `report.results[i].finding`. Extra details live in `report.analysis.assessment` for all newly parsed submissions. Treat this field as optional when reading older reports.
+
+| Property | Meaning |
+| --- | --- |
+| `version` and `scanned` | Dictionary version and count of parsed nonblank events |
+| `ranked` | Up to three signals, highest score first. Empty if the engine abstains |
+| `ranked[].rule`, `term`, `score`, `points` | Dictionary ID, matching phrase or suffix, ranking score and signed contributions |
+| `ranked[].evidence` and `recovery` | Full event IDs and an optional recovery event ID |
+| `ranked[].matches`, `errors`, `severity`, `reason` | Matching event count, matching error count, severity and its explanation |
+| `ranked[].title`, `category`, `observation`, `check`, `missing` | Rule-specific diagnosis and diagnostic guidance |
+| `timeline` | Ordered objects with `id` and `label` for the leading signal |
+
+Use `analysis.events` for the full masked messages behind timeline and secondary signal IDs. `analysis.evidence` lists the bounded IDs eligible for provider responses. `events[].critical` preserves an explicit FATAL or CRITICAL marker after normalization to ERROR. The flat provider schema and consent fields are unchanged.
