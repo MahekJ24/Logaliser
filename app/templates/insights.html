@@ -19,6 +19,7 @@
     <p>HTTP responses · {{impact.requests}} total · {{impact.server_errors}} server errors (5xx) · {{impact.client_errors}} client errors (4xx)</p>
     {% if impact.affected_services %}<p>Services reporting failures · {{ impact.affected_services[:12]|join(', ') }}</p>{% endif %}
     {% if impact.operations %}<p>Failed operations · {{impact.operations[:12]|join(', ')|replace('|',' / ')}}</p>{% endif %}
+    {% if impact.degraded_operations %}<p>Operations with warnings · {{impact.degraded_operations[:12]|join(', ')|replace('|',' / ')}}</p>{% endif %}
     {% set affected=impact.endpoints|selectattr("failures")|list %}
     {% for r in affected[:15] %}
       {% set ep=r.episodes[-1] %}
@@ -52,6 +53,7 @@
       <span class="summary">Peak {{ "%g"|format(s.peak.value) }}{{unit}} · {{ s.peak.id }}</span>
       <span class="shape {{s.trend}}">{{'Single reading' if s.trend=='insufficient' else s.trend|capitalize}}{% if s.breaches %} · {{s.breaches|length}} above limit{% endif %}</span>
     </summary>
+    {% if s.rise %}<p>Rose from {{reading(s.rise.first,unit)}} to {{reading(s.rise.last,unit)}} over {{s.rise.count}} consecutive readings.</p>{% endif %}
     <div class="points">{% for point in s.points[:40] %}
       <span>{{reading(point,unit)}}{% if point.limit is not none %} · limit {{'%g'|format(point.limit)}}{{unit}}{% endif %}{% if point.denominator_id %} · {{point.numerator}} of {{point.denominator}} from {{ref(point.denominator_id)}}{% endif %}</span>
     {% endfor %}{% if s.points|length>40 %}<span>First 40 of {{ s.points|length }} readings</span>{% endif %}</div>

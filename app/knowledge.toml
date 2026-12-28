@@ -18,6 +18,17 @@ observation = "Database connections appear to have run out or taken too long to 
 check = "Inspect long-held connections, slow queries and release paths, including failed transactions."
 missing = "Per-connection hold times, release traces and concurrent demand"
 
+[rules.jdbc]
+category = "database"
+title = "JDBC connection acquisition failed"
+weight = 10
+terms = ["connection is not available", "could not obtain jdbc connection", "unable to acquire jdbc connection"]
+requires = ["hikaripool", "hikaricp", "jdbc"]
+high_impact = true
+observation = "A JDBC client could not obtain a database connection. Pool contention and database reachability are both possible."
+check = "Compare active and waiting connections with the pool limit and inspect connection creation failures."
+missing = "Pool wait times and connection creation errors"
+
 [rules.database]
 category = "database"
 title = "Database operation issue"

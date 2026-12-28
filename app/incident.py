@@ -69,6 +69,7 @@ class Impact(BaseModel):
     endpoints: list[Endpoint]
     affected_services: list[str]
     operations: list[str]
+    degraded_operations: list[str] = []
     client_errors: int
     server_errors: int
     requests: int
@@ -176,7 +177,7 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
     # A recovery message only applies to the signal it followed.
     recovery_for = {(r.recovery, r.last_match) for r in assessment.ranked if r.recovery}
     phases = []
-    services, operations = set(), set()
+    services, operations, degraded = set(), set(), set()
     tracks = defaultdict(Track)
     repeated = defaultdict(list)
     for event in events:
@@ -201,6 +202,8 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
         def record(stage: str, reason: str, event=event, svc=svc):
             phases.append(Phase(stage=stage, id=event.id, service=svc, reason=reason))
 
+        if warning and not failed and event.operation:
+            degraded.add("|".join(filter(None, (svc, event.operation))))
         if failed or (warning and not recovered):
             if track.recovered:
                 track.started = track.failed = track.recovered = track.mitigated = False
@@ -233,7 +236,14 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
             if failed:
                 track.last_error = event
             track.latest_issue = event
-            repeated[svc, event.pattern].append(event.id)
+            # JSON messages can have identical bodies but different routes or jobs.
+            repeated[
+                svc,
+                event.pattern,
+                event.operation,
+                http.route if http else "",
+                http.status if http else None,
+            ].append(event.id)
         elif (
             track.started
             and track.latest_issue
@@ -247,7 +257,9 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
                     if recovered
                     else "Matching recovery signal",
                 )
-                track.recovered = True
+                # A route success cannot resolve a newer non-HTTP error.
+                if not recovered or target.http is not None:
+                    track.recovered = True
             elif (
                 not track.recovered
                 and event.level == "INFO"
@@ -261,13 +273,14 @@ def investigate_events(events: list[Event], assessment: Assessment) -> Insights:
         endpoints=endpoints,
         affected_services=sorted(services),
         operations=sorted(operations),
+        degraded_operations=sorted(degraded),
         client_errors=sum(r.client_errors for r in endpoints),
         server_errors=sum(r.failures for r in endpoints),
         requests=sum(r.requests for r in endpoints),
     )
     repeats = [
         Repeat(service=svc, pattern=pattern, count=len(ids), first=ids[0], last=ids[-1])
-        for (svc, pattern), ids in repeated.items()
+        for (svc, pattern, *_), ids in repeated.items()
         if len(ids) > 1
     ]
     states = {svc: track.state() for svc, track in tracks.items()}

@@ -20,6 +20,26 @@ The [50 synthetic fixtures](../evaluations/cases.json) cover database, network, 
 
 To validate a dictionary change, add a positive example, a negative control containing a similar word and a case with a competing category. Check the selected rule and the actual cited line. Keep examples used for tuning separate from independently labelled performance evaluations.
 
+## Compare complete offline reports
+
+[The comparison runner](../evaluations/compare.py) submits each synthetic incident to the offline route with FastAPI's test client. It uses a temporary SQLite database, disables configured models, blocks outbound adapter requests and checks the saved JSON against the response. Save the output outside version control. A result file contains the input logs, expectations, actual checked values, mismatched fields and complete API report.
+
+```sh
+uv run --locked python -m evaluations.compare --strict --output /tmp/first-suite.json
+uv run --locked python -m evaluations.compare --cases evaluations/extra.json --strict --output /tmp/second-suite.json
+```
+
+The two suites use the same scoring rules. Each incident passes only when all labelled fields agree. A missing metric produces an empty sequence and an unknown duration is null. Measurements are rounded to two decimal places. Phase labels select the first occurrence of a stage. Endpoint expectations include all failed routes, their total 5xx counts and the latest episode's recovery and duration. The deployment gap is the shortest measured deployment-to-failure interval, and repeats use the largest normalized group. A section only counts cases with an expectation for it.
+
+| Synthetic suite | Category | Measurements | Trends | Lifecycle | Impact | All labelled fields |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [First 80](../evaluations/incidents.json), initial run | 75/80 | 33/33 | 24/24 | 44/45 | 41/41 | 74/80 |
+| First 80 after corrections | 80/80 | 33/33 | 24/24 | 45/45 | 41/41 | 80/80 |
+| [Next 20](../evaluations/extra.json), first pass at `e3f413f` | 19/20 | 9/11 | 8/10 | 20/20 | 14/15 | 17/20 |
+| Next 20 after corrections | 20/20 | 11/11 | 10/10 | 20/20 | 15/15 | 20/20 |
+
+The first batch exposed missing database, storage, memory, DNS and traceback vocabulary plus an unrelated recovery. The second caught a missing access-log timestamp, an incorrectly classified HikariCP timeout and an unrecognized binary memory ratio. The expected fields stayed fixed during correction. Both suites now run in CI with zero allowed mismatches. These are authored regression examples. Their results cannot establish production accuracy or the quality of unlabelled claims, free-text explanations or model responses.
+
 ## Evaluate a configured model
 
 Configure an authorized local model following the [provider guide](providers.md). Start with one request. Each case makes one client request on the selected route. The runner keeps hosted consent and fallback disabled and does not save Logaliser reports. The gateway can still record request metadata and apply its own limits.

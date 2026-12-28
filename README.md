@@ -2,7 +2,7 @@
 
 Logaliser is a self-hosted workbench for investigating application failures. Paste a log excerpt, inspect recurring errors and follow a hypothesis back to the lines that support it. Run the same evidence through a local model, an LLM gateway or a hosted model to compare their findings side by side.
 
-**Offline investigation engine v3** scans every parsed event against a [versioned knowledge base](app/knowledge.toml). It ranks up to three explanations and shows evidence, severity and recovery context for the leading match. It runs entirely on the local machine.
+**Offline investigation engine v3.1** scans every parsed event against a [versioned knowledge base](app/knowledge.toml). It ranks up to three explanations and shows evidence, severity and recovery context for the leading match. It runs entirely on the local machine.
 
 ![Logaliser showing a synthetic checkout outage with pool exhaustion, evidence links and an incident timeline](docs/dashboard.png)
 
@@ -21,9 +21,12 @@ Open [localhost:8000](http://localhost:8000). The sample works offline after ins
 2. Preview the sampled data. Logaliser selects ten events from the [18-line checkout incident](examples/checkout.txt).
 3. Run the investigation. The input contains six errors and four warnings. Click **L13** to inspect the exhausted connection pool and **L6** to see the earlier capacity warning.
 4. Open **Why this result?** to inspect the matched phrase and points. Select **Knowledge base** and search for a phrase such as `quota` to explore the current rules.
-5. Search for `exhausted` to find all three occurrences. Reopen the report from **History**, export JSON or delete it.
+5. Open **Measurements and trends**. Expand the order latency readings to follow the climb from 83 ms to 5,028 ms. The lifecycle shows the first successful order 61 seconds after the first 503.
+6. Search for `exhausted` to find all three occurrences. Reopen the report from **History**, export JSON or delete it.
 
 The warning and subsequent failures suggest a useful next check. They cannot establish whether the deployment, traffic or a leak caused the problem.
+
+![The sample report shows each incident phase, order failures and response-time measurements](docs/insights.png)
 
 ### Docker demo
 
@@ -64,6 +67,8 @@ uv run ruff format --check
 uv run ruff check
 uv run pytest -q --cov=app --cov-fail-under=85
 uv run python -m evaluations.run
+uv run python -m evaluations.compare --strict
+uv run python -m evaluations.compare --cases evaluations/extra.json --strict
 ```
 
-The offline checks require no credentials. The synthetic suite measures regression on known examples. Evaluate real model quality separately with independently labelled incidents.
+The offline checks require no credentials. CI checks 50 classification fixtures and compares 100 synthetic incidents against [labelled results](docs/evaluation.md). Evaluate real model quality separately with independently labelled incidents.

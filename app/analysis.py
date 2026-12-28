@@ -19,6 +19,9 @@ LEVEL = re.compile(
 STAMP = re.compile(
     r"^\[?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)?|\d\d:\d\d:\d\d(?:[.,]\d+)?)\]?"
 )
+ACCESS_TIME = re.compile(
+    r'^\S+ \S+ \S+ \[(\d\d/[a-z]{3}/\d{4}:\d\d:\d\d:\d\d [+-]\d{4})\] "', re.I
+)
 COMPOSE = re.compile(r"^[\w.-]{1,100}\s*\|\s*")
 SYSLOG = re.compile(
     r"^[A-Z][a-z]{2}\s+\d\d?\s+(\d\d:\d\d:\d\d)\s+\S+\s+[\w./-]+(?:\[\d+\])?:\s*"
@@ -119,6 +122,11 @@ def fields(line: str) -> tuple[str, str, str, dict, str]:
     if not stamp and (match := SYSLOG.match(msg) or STAMP.match(msg)):
         stamp = match[1]
         msg = msg[match.end() :].lstrip()
+    if not stamp and (access := ACCESS_TIME.match(msg)):
+        try:
+            stamp = datetime.strptime(access[1], "%d/%b/%Y:%H:%M:%S %z").isoformat()
+        except ValueError:
+            pass
     if not LEVEL.fullmatch(level):
         level = "OTHER"
         if not LEVEL.match(msg.lstrip("[")):
@@ -134,6 +142,14 @@ def fields(line: str) -> tuple[str, str, str, dict, str]:
         item if isinstance(item, dict) else {},
         source,
     )
+
+
+ACTIVITY = re.compile(
+    r"\b(payment processing|transaction rollback|customer notification|order creation|"
+    r"email delivery|file upload|cache refresh|message delivery|data import|data export)"
+    r"\s+(?:failed|delayed|timed out|stalled|rejected)\b",
+    re.I,
+)
 
 
 def parse_events(lines: list[str]) -> list[Event]:
@@ -168,7 +184,9 @@ def parse_events(lines: list[str]) -> list[Event]:
         operation = tag(item.get("operation"))
         if not operation and (op := OPERATION.search(cleaned)):
             operation = tag(op[1])
-        # Never persist extra raw JSON fields, unmasked identifiers or a query string.
+        if not operation and (activity := ACTIVITY.search(cleaned)):
+            operation = activity[1].lower()
+        # Keep only selected tags and query-free paths in structured data.
         if redact(service) != service:
             service = ""
         if redact(operation) != operation:

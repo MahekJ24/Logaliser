@@ -60,3 +60,25 @@ Continue to use `"routes":["mock"]` for the offline engine. The name is retained
 | `timeline` | Ordered objects with `id` and `label` for the leading signal |
 
 Use `analysis.events` for the full masked messages behind timeline and secondary signal IDs. `analysis.evidence` lists the bounded IDs eligible for provider responses. `events[].critical` preserves an explicit FATAL or CRITICAL marker after normalization to ERROR. The flat provider schema and consent fields are unchanged.
+
+## V3.1 incident details
+
+New reports include `analysis.insights`. Older snapshots may have a null value or omit the property. The preview and inference schema are unchanged. The event log gains `service`, `operation`, `measurements` and an optional `http` object with method, path and numeric status. Line IDs refer to the full event log, including lines outside the inference sample.
+
+| Field under `analysis.insights` | Contents |
+| --- | --- |
+| `series[]` | A metric name, scope, points in file order, peak reading, trend, optional longest rise and breach IDs. Each point has an event ID, numeric value, optional limit and any pool denominator evidence. |
+| `repeats[]` | Service, normalized warning or failure pattern, count, first and last IDs. |
+| `phases[]` | Stage, service, event ID and reason. A stage can occur more than once. |
+| `state`, `service_states` | Overall outcome and service outcomes. Values are `quiet`, `warning`, `open`, `mitigated`, `partial` or `observed`. The empty service key denotes untagged events. |
+| `impact` | Total parsed requests, server and client error counts, affected services, failed operations, operations with warnings and endpoints. |
+| `impact.endpoints[]` | Service, route, request count, status histogram, failures, client errors and ordered episodes. |
+| `episodes[]` | First and last 5xx IDs, failure count, first qualifying 2xx ID in `recovery`, interval in `seconds`, optional deployment ID and `deploy_gap_s`. Missing times are null. |
+
+For example, `10:01:02 ERROR POST /jobs 503` followed by `10:01:07 INFO POST /jobs 201` yields the following episode.
+
+```json
+{"first":"L1","last":"L1","failures":1,"recovery":"L2","seconds":5.0,"deployment":null,"deploy_gap_s":null}
+```
+
+Use `analysis.assessment.ranked[].service` and `last_match` to relate a finding to its service and final dictionary hit. See [the engine guide](offline-engine.md) for scope, unit and correlation rules.

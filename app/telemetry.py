@@ -33,6 +33,16 @@ RATIO = re.compile(
     r"\b(?:pool (?:usage|utilization)[=:]\s*(\d{1,9})/(\d{1,9})|(\d{1,9}) of (\d{1,9}) (?:database )?connections in use)\b",
     re.I,
 )
+POOL_STATS = re.compile(
+    r"\b(?:hikaripool(?:-\w+)?|hikaricp)\b.{0,80}\bpool stats\s*"
+    r"\(total=(\d{1,9}),\s*active=(\d{1,9})\b",
+    re.I,
+)
+BINARY_USE = re.compile(
+    rf"\b(memory|disk)(?:[ _-](?:used|usage))?{JOIN}({NUMBER})\s*([kmgt])ib"
+    rf"[\s,]+limit{JOIN}({NUMBER})\s*([kmgt])ib\b",
+    re.I,
+)
 COUNTS = {
     "pool_size": re.compile(
         r"\bpool(?: initialized)?[ _-]size[=: ]+\s*(\d{1,9})\b", re.I
@@ -165,9 +175,27 @@ def readings(text: str, http: bool, fields: dict) -> dict[str, float]:
         if 0 <= used <= capacity and capacity:
             values["pool_pct"] = round(used * 100 / capacity, 2)
             values["pool_size"] = capacity
+    if stats := POOL_STATS.search(text):
+        size, active = map(int, stats.groups())
+        if size and active <= size:
+            values.update(
+                pool_size=size,
+                active_connections=active,
+                pool_pct=round(100 * active / size, 2),
+            )
+    if usage := BINARY_USE.search(text):
+        metric, used, unit, limit, limit_unit = usage.groups()
+        scale = "kmgt".index(unit.lower()) - "kmgt".index(limit_unit.lower())
+        if float(limit) > 0:
+            values[metric.lower() + "_pct"] = round(
+                100 * float(used) * (1024**scale) / float(limit), 2
+            )
     for m in DURATION.finditer(text):
         field = m[1].lower()
-        if field == "in" and not http:
+        if field == "in" and (
+            not http
+            or re.search(r"\b(?:retry|retrying|backoff)\s+$", text[: m.start()], re.I)
+        ):
             continue
         key = "latency"
         if field in ("p95", "p99"):
@@ -195,11 +223,31 @@ class Reading(BaseModel):
     denominator: int | None = None
 
 
+class Increase(BaseModel):
+    first: Reading
+    last: Reading
+    count: int
+
+
+def longest_rise(points: list[Reading]) -> Increase | None:
+    """Preserve a progressive rise even if the final reading returns to normal."""
+    start = 0
+    best = None
+    for i in range(1, len(points)):
+        if points[i].value <= points[i - 1].value:
+            start = i
+        count = i - start + 1
+        if count >= 3 and (best is None or count > best.count):
+            best = Increase(first=points[start], last=points[i], count=count)
+    return best
+
+
 class Series(BaseModel):
     name: str
     scope: str
     points: list[Reading]
     trend: str
+    rise: Increase | None = None
     peak: Reading
     breaches: list[str]
 
@@ -270,6 +318,7 @@ def summarize(events: list[Event]) -> list[Series]:
             scope=scope,
             points=points,
             trend=direction(points),
+            rise=longest_rise(points),
             peak=max(points, key=lambda p: p.value),
             breaches=[
                 p.id for p in points if p.limit is not None and p.value > p.limit
