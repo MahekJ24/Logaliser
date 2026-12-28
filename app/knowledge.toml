@@ -1,5 +1,5 @@
 # Literal terms, not regular expressions. Larger weights mean more specific evidence.
-version = "3.0.0"
+version = "3.1.0"
 
 [rules.pool]
 category = "database"
@@ -22,8 +22,8 @@ missing = "Per-connection hold times, release traces and concurrent demand"
 category = "database"
 title = "Database operation issue"
 weight = 4
-terms = ["database", "postgres", "postgresql", "mysql", "sqlite", "sqlite3", "sqlstate", "sql query", "deadlock detected", "connection pool", "ora-00060"]
-requires = ["unavailable", "offline", "failed", "refused", "slower", "slow", "locked", "deadlock", "exhausted", "sqlstate", "ora-00060", "timeout", "timed out", "lost", "error", "too many connections", "unreachable", "down", "failure", "corrupt", "does not exist"]
+terms = ["database", "postgres", "postgresql", "mysql", "sqlite", "sqlite3", "sqlstate", "sql query", "deadlock detected", "connection pool", "ora-00060", "uniqueviolation", "foreignkeyviolation", "psycopg2", "psycopg"]
+requires = ["unavailable", "offline", "failed", "refused", "slower", "slow", "locked", "deadlock", "exhausted", "sqlstate", "ora-00060", "timeout", "timed out", "lost", "error", "too many connections", "unreachable", "down", "failure", "corrupt", "does not exist", "uniqueviolation", "foreignkeyviolation", "violates unique constraint"]
 recovery = ["database reconnected", "database connectivity restored"]
 observation = "A database operation reported a failure or delay."
 check = "Inspect the database error code and the affected operation before changing pool limits."
@@ -34,7 +34,7 @@ category = "capacity"
 title = "Storage capacity exhausted"
 weight = 10
 high_impact = true
-terms = ["no space left", "enospc", "disk full", "disk is full", "disk quota exceeded", "edquot", "out of disk space", "insufficient disk space", "filesystem full", "volume full", "inode limit reached"]
+terms = ["no space left", "enospc", "disk full", "disk is full", "disk quota exceeded", "edquot", "out of disk space", "insufficient disk space", "filesystem full", "volume full", "inode limit reached", "out of free blocks", "no free blocks", "out of inodes", "not enough space on the disk"]
 recovery = ["disk space recovered", "disk space restored", "quota restored"]
 observation = "A write or allocation hit a storage or quota limit."
 check = "Check free blocks, inodes and the writer’s quota on the affected mount."
@@ -45,7 +45,7 @@ category = "capacity"
 title = "Memory pressure"
 weight = 9
 high_impact = true
-terms = ["out of memory", "outofmemoryerror", "memoryerror", "oomkill", "oomkilled", "oom-kill", "memory limit", "cannot allocate memory", "heap exhausted"]
+terms = ["out of memory", "outofmemoryerror", "memoryerror", "oomkill", "oomkilled", "oom-kill", "memory limit", "cannot allocate memory", "heap exhausted", "circuit_breaking_exception", "memory budget exceeded", "heap limit reached"]
 exclude = ["limit increased", "limit configured", "limit set", "limit disabled", "within memory limit"]
 recovery = ["memory pressure resolved", "memory utilization normalized"]
 observation = "A process reported memory pressure or an allocation failure."
@@ -66,7 +66,7 @@ missing = "Descriptor counts and growth over time"
 category = "network"
 title = "Name resolution failure"
 weight = 9
-terms = ["dns resolution failed", "dns lookup failed", "dns failure", "dns lookup failure", "dns error", "dns timeout", "enotfound", "eai_again", "name or service not known", "temporary failure in name resolution", "could not resolve host", "nxdomain", "unknownhostexception"]
+terms = ["dns resolution failed", "dns lookup failed", "dns failure", "dns lookup failure", "dns error", "dns timeout", "enotfound", "eai_again", "name or service not known", "temporary failure in name resolution", "could not resolve host", "nxdomain", "unknownhostexception", "no such host", "server misbehaving"]
 recovery = ["dns resolution restored", "dns lookup succeeded"]
 observation = "A hostname could not be resolved reliably."
 check = "Verify the hostname and test resolution from the affected service."

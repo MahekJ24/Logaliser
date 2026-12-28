@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
+from .incident import DEPLOY, FAILED_ACTION
 from .knowledge import KB, Category, Severity
+from .telemetry import elapsed
 
 if TYPE_CHECKING:
     from .analysis import Event
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 
 class Signal(BaseModel):
     rule: str
+    service: str = ""
     category: Category
     title: str
     term: str
@@ -31,6 +33,7 @@ class Signal(BaseModel):
     check: str
     missing: str
     recovery: str | None = None
+    last_match: str = ""
 
 
 class Milestone(BaseModel):
@@ -60,38 +63,27 @@ class Cluster:
 
 # Interpret contextual cues only within a short, forward-moving window.
 def nearby(events: list[Event], start: int, end: int) -> bool:
-    if not 0 <= end - start <= 30:
+    if events[start].service != events[end].service or not 0 <= end - start <= 30:
         return False
     a, b = events[start].time, events[end].time
     if not a or not b:
         return True
-    if len(a) < 19 and len(b) < 19:
-        a, b = "2000-01-01T" + a, "2000-01-01T" + b
-    try:
-        return (
-            0
-            <= (datetime.fromisoformat(b) - datetime.fromisoformat(a)).total_seconds()
-            <= 300
-        )
-    except (ValueError, TypeError):
-        return False
+    seconds = elapsed(a, b)
+    return seconds is not None and seconds <= 300
 
 
 NEGATIVE = re.compile(
-    r"\b(?:no (?!space left|route to host)|without |zero |not (?:an? )?(?:experiencing|seeing) |false alarm|no longer|deprecated|health check passed|check passed|successfully completed|resolved successfully|no errors|working normally|operating normally)\b",
+    r"\b(?:no (?!space left|route to host|free blocks|such host)|without |zero |not (?:an? )?(?:experiencing|seeing) |false alarm|no longer|deprecated|health check passed|check passed|successfully completed|resolved successfully|no errors|working normally|operating normally)\b",
     re.I,
 )
 SPLIT = re.compile(r"[,;\n]|\b(?:but|however)\b", re.I)
-HTTP = re.compile(
-    r"\b(GET|POST|PUT|DELETE|PATCH|HEAD)\s+(/[^\s?]*)(?:\?\S*)?\s+([25]\d\d)\b", re.I
-)
 RESET = re.compile(r"\b(?:connection )?pool (?:reset|restarted|reinitialized)\b", re.I)
-DEPLOY = re.compile(r"\bdeploy(?:ment|ed)?\b", re.I)
+
 RETRY = re.compile(r"\bretry (?:succeeded|successful)\b", re.I)
 
 
-def collect(events: list[Event]) -> dict[str, Cluster]:
-    groups: dict[str, Cluster] = {}
+def collect(events: list[Event]) -> dict[tuple[str, str], Cluster]:
+    groups: dict[tuple[str, str], Cluster] = {}
     for i, event in enumerate(events):
         if event.level not in {"WARN", "ERROR"}:
             continue
@@ -108,7 +100,9 @@ def collect(events: list[Event]) -> dict[str, Cluster]:
             if candidates:
                 _, _, key, term = max(candidates)
                 if key not in seen:
-                    groups.setdefault(key, Cluster(key)).hits.append((i, term))
+                    groups.setdefault((event.service, key), Cluster(key)).hits.append(
+                        (i, term)
+                    )
                     seen.add(key)
     for group in groups.values():
         link_context(events, group, groups)
@@ -116,13 +110,17 @@ def collect(events: list[Event]) -> dict[str, Cluster]:
 
 
 def link_context(
-    events: list[Event], group: Cluster, groups: dict[str, Cluster]
+    events: list[Event], group: Cluster, groups: dict[tuple[str, str], Cluster]
 ) -> None:
     rule = KB.rules[group.key]
     begin = group.hits[0][0]
     for i in range(max(0, begin - 30), min(len(events), group.last + 31)):
         e = events[i]
-        if e.level not in {"WARN", "ERROR", "INFO"} or NEGATIVE.search(e.message):
+        if (
+            e.service != events[begin].service
+            or e.level not in {"WARN", "ERROR", "INFO"}
+            or NEGATIVE.search(e.message)
+        ):
             continue
         if e.level in {"WARN", "ERROR"} and (
             term := rule.matchers["diagnostic"].search(e.message)
@@ -145,8 +143,10 @@ def link_context(
             and RETRY.search(e.message)
             and sum(g.last == group.last for g in groups.values()) == 1
         )
-        if group.recovery is None and (
-            retry or rule.matchers["recovery"].search(e.message)
+        if (
+            group.recovery is None
+            and not FAILED_ACTION.search(e.message)
+            and (retry or rule.matchers["recovery"].search(e.message))
         ):
             group.recovery = i
 
@@ -203,6 +203,7 @@ def rank(events: list[Event], group: Cluster) -> Signal:
         observation += " " + rule.diagnostic_note
     return Signal(
         rule=group.key,
+        service=events[index].service,
         title=title,
         category=rule.category,
         term=term,
@@ -214,6 +215,7 @@ def rank(events: list[Event], group: Cluster) -> Signal:
         severity=severity,
         reason=reason,
         observation=observation,
+        last_match=events[group.last].id,
         recovery=events[group.recovery].id if group.recovery is not None else None,
         check=rule.check,
         missing=rule.missing,
@@ -235,7 +237,13 @@ def milestones(events: list[Event], lead: Cluster, signal: Signal) -> list[Miles
     deploy = reset = success = impact = None
     failures = {}
     for i, e in enumerate(events):
-        if i < first and nearby(events, i, first) and DEPLOY.search(e.message):
+        if (
+            i < first
+            and nearby(events, i, first)
+            and e.level == "INFO"
+            and not FAILED_ACTION.search(e.message)
+            and DEPLOY.search(e.message)
+        ):
             deploy = i
         if i < first or not nearby(events, min(last, i), max(last, i)):
             continue
@@ -243,19 +251,25 @@ def milestones(events: list[Event], lead: Cluster, signal: Signal) -> list[Miles
             lead.key == "pool"
             and i > last
             and e.level == "INFO"
+            and not FAILED_ACTION.search(e.message)
             and RESET.search(e.message)
             and not NEGATIVE.search(e.message)
         ):
             reset = i
-        if match := HTTP.search(e.message):
-            route = match[1].upper(), match[2]
-            if match[3].startswith("5"):
+        if match := e.http:
+            route = match.route
+            if match.status >= 500:
                 failures[route] = i
                 if impact is None:
                     impact = i
                 if success is not None and route == success[1]:
                     success = None
-            elif i > last and route in failures and nearby(events, failures[route], i):
+            elif (
+                200 <= match.status < 300
+                and i > last
+                and route in failures
+                and nearby(events, failures[route], i)
+            ):
                 success = i, route
     if deploy is not None:
         steps[deploy] = "Earlier deployment"
@@ -276,10 +290,19 @@ def assess(events: list[Event]) -> tuple[Assessment, list[str]]:
     groups = collect(events)
     signals = [rank(events, group) for group in groups.values()]
     signals.sort(
-        key=lambda s: (-s.score, -s.points["specificity"], -groups[s.rule].last, s.rule)
+        key=lambda s: (
+            -s.score,
+            -s.points["specificity"],
+            -groups[s.service, s.rule].last,
+            s.rule,
+        )
     )
     ranked = signals[:3]
-    timeline = milestones(events, groups[ranked[0].rule], ranked[0]) if ranked else []
+    timeline = (
+        milestones(events, groups[ranked[0].service, ranked[0].rule], ranked[0])
+        if ranked
+        else []
+    )
     selected = []
     if ranked:
         selected.extend(ranked[0].evidence)

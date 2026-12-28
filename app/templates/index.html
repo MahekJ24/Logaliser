@@ -58,6 +58,7 @@
 </article>
 {% endfor %}
 </section>
+{% if a.insights %}{% include "insights.html" %}{% endif %}
 <div class="section"><h2>Event log</h2><span id="total">{{a.events|length}} events</span></div>
 <section class="card viewer">
 <div class="filters">
@@ -70,7 +71,7 @@
 <tbody>{% for e in a.events %}
 <tr id="{{e.id}}" data-level="{{e.level}}" data-sampled="{{ 1 if e.id in a.evidence else 0 }}">
 <td>{{e.id}}</td><td title="{{e.time}}">{{ e.time[11:19] if 'T' in e.time else e.time or '—' }}</td>
-<td><span class="badge {{e.level}}">{{e.level}}</span></td><td>{{e.message}}</td><td>{{e.count}}×</td>
+<td><span class="badge {{e.level}}">{{e.level}}</span></td><td>{% if e.service %}<span class="service">{{e.service}}</span> {% endif %}{{e.message}}</td><td>{{e.count}}×</td>
 </tr>{% endfor %}</tbody></table>
 </div></section>
 <p class="note">Events follow file order. Count shows matching patterns across the full input. Check the evidence before acting on a finding.</p>

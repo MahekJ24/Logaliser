@@ -28,7 +28,7 @@ function filter() {
 }
 
 for (const input of [level, sampled, search]) input.oninput = filter;
-for (const link of document.querySelectorAll('article a[href^="#L"]')) {
+for (const link of document.querySelectorAll('main a[href^="#L"]')) {
   link.onclick = () => {
     level.value = search.value = "";
     sampled.checked = false;
