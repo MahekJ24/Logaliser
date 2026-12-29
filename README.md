@@ -2,9 +2,21 @@
 
 Logaliser is a self-hosted workbench for investigating application failures. Paste a log excerpt, inspect recurring errors and follow a hypothesis back to the lines that support it. Run the same evidence through a local model, an LLM gateway or a hosted model to compare their findings side by side.
 
-**Offline investigation engine v5** checks input quality and scans every usable event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
+**Offline investigation engine v6** checks input quality and scans every usable event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
 
-![Recurring storage exhaustion in the offline v4 reports example](docs/v4.png)
+**New in V6** · The [incident monitor](docs/offline-engine.md#continuous-incidents) keeps an investigation open across collection windows. Follow a checkout failure across services, inspect the exact log lines and see a resolved incident reopen when it happens again.
+
+## Run the guided demo
+
+From this checkout with [uv](https://docs.astral.sh/uv/) and Python 3.12 or 3.13, run
+
+```sh
+uv run --locked python -m app.demo
+```
+
+Open [the demo](http://127.0.0.1:8010/incidents). Choose **Start investigation → Trace checkout → Send recovery → Resolve → Repeat failure**. Confirm the resolution when prompted. The [two-minute presentation guide](docs/demo.md) includes the narration, expected evidence and reset instructions.
+
+This local process uses a temporary database, a synthetic log file and offline rules. It ignores the normal database and model configuration. Stop with Ctrl+C to discard the session.
 
 ## Try it in two minutes
 
@@ -36,7 +48,7 @@ Use **Why these links?** to check the observations. Switch to R1 to see a shared
 
 The optional collector follows local files or uses read-only SFTP access. It saves offline reports to the same local database. Manual investigations work without any collector, SSH library or server connection.
 
-Follow the [server integration guide](docs/server-integration.md) for a two-terminal demo, SSH key setup, cPanel options, a WHMCS event design and operational limits. **Sources** shows the last check, errors and latest saved report. Each batch is an independent investigation. To trace services together, supply a single time-ordered stream with shared identifiers.
+Follow the [server integration guide](docs/server-integration.md) for a two-terminal demo, SSH key setup, cPanel options, a WHMCS event design and operational limits. **Sources** shows the last check, errors and latest saved report. Open **Incidents** to follow collected failures across batches. Each report remains a snapshot. Supply one ordered stream per source with shared trace IDs and named dependencies. Manual investigations stay in History.
 
 ### Investigate a recurring failure
 
@@ -44,7 +56,7 @@ Choose **New investigation → Try recurring failure → Offline rules** to load
 
 In the report, filter the timeline to `reports`. Disk usage drops from 100% to 64% after an 8 GiB cleanup, then reaches 96% in 30 seconds. The later connection pool reset has no measured effect in the evidence. Expand **Evidence links** to inspect possible downstream failures. In **Observed impact**, find the first successful export 45 seconds after a 503, followed by a second failure 28 seconds later. The successful request on `mirror` belongs to another service.
 
-History preserves the original findings. To use v5 on an earlier incident, submit its sanitized source again.
+History preserves the original findings. To use v6 on an earlier incident, submit its sanitized source again.
 
 ### Check a damaged log
 
@@ -89,7 +101,7 @@ Choose up to three routes per investigation. The UI preselects the gateway when 
 ## Documentation
 
 - [Server integration](docs/server-integration.md) covers local files, SFTP, cPanel and WHMCS.
-- [Offline engine v5](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
+- [Offline engine v6](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
 - [Gateway walkthrough and native providers](docs/providers.md) covers the first request, consent, mock behaviour and troubleshooting.
 - [API reference](docs/api.md) includes runnable examples, limits and error handling.
 - [Architecture and data handling](docs/architecture.md) describes parsing, inference boundaries, persistence and limitations.

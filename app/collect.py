@@ -154,6 +154,7 @@ def read_batch(stream, size, cursor, source):
         cursor.offset = 0
         cursor.skipping = cursor.mask_next = False
         cursor.rotations += 1
+        cursor.trail = []
     stream.seek(cursor.offset)
     chunk = stream.read(min(MAX_BYTES, size - cursor.offset))
     last = chunk.rfind(b"\n")
@@ -185,19 +186,14 @@ def read_batch(stream, size, cursor, source):
         cursor.status = "waiting"
         cursor.detail = "Skipped blank or incomplete initial records."
         return None
-    analysis = analyze(logs, mask_first=cursor.mask_next)
+    analysis = analyze(
+        logs, mask_first=cursor.mask_next, source_key=bytes.fromhex(cursor.join_key)
+    )
     cursor.mask_next = analysis._mask_next
     cursor.batches += 1
     cursor.events += analysis.assessment.scanned
     cursor.status = "analyzed"
     cursor.detail = f"{analysis.assessment.scanned} events scanned. {analysis.quality.issue_count} input issues."
-    if (
-        source.save == "issues"
-        and analysis.insights.state == "quiet"
-        and not analysis.quality.issue_count
-    ):
-        cursor.detail += " Quiet batch omitted from history."
-        return None
     # No provider configuration or client is loaded by this worker.
     return Report(
         analysis=analysis,
@@ -238,7 +234,7 @@ def poll(store: Store, source: Source):
                 "Source unavailable. Check the connection, file and read permissions."
             )
         return commit_poll(store, current, None)
-    return commit_poll(store, cursor, report)
+    return commit_poll(store, cursor, report, issues_only=source.save == "issues")
 
 
 def main():

@@ -1,10 +1,10 @@
 # Connecting Logaliser to a server
 
-Logaliser still runs as a single-user local application. V5 adds a separate, opt-in collector. It can read a plain file on the same machine, a mounted file or a file on an SSH server via SFTP. The web app can stay on loopback. The collector reads files and issues no remote commands. It always analyzes locally, even when a gateway is configured in the browser.
+Logaliser still runs as a single-user local application. A separate collector is optional. It can read a plain file on the same machine, a mounted file or a file on an SSH server via SFTP. The web app can stay on loopback. The collector reads files and issues no remote commands. It always analyzes locally, even when a gateway is configured in the browser.
 
 ## Pick an integration
 
-| Environment | Practical starting point | V5 support |
+| Environment | Practical starting point | Current support |
 | --- | --- | --- |
 | Local development or Linux VM | Read an application log directly, or bind-mount a read-only directory | File reader |
 | One VPS or dedicated server | Use an account restricted to reading the required logs via SFTP. Poll from an always-on machine | Optional SFTP reader |
@@ -98,8 +98,9 @@ Generate a non-sensitive request ID in the integration and explicitly pass it to
 ## Boundaries and failure handling
 
 - Each poll reads at most 256 KiB and 2,000 complete newline-terminated UTF-8 lines per source. Each line is limited to 4,096 characters. No decompression is performed. Pending tails are held by the input file. Backlogs drain one batch per poll. At a 60-second interval a single source can consume at most 2,000 lines or 256 KiB per minute, less polling time.
-- `save = "issues"` skips history for a quiet batch without input warnings. `"all"` saves each analyzed batch. No automatic expiry runs. The SQLite database contains masked evidence in plaintext. Masking is best effort. Minimize sensitive content at the source.
+- `save = "issues"` skips history only for a quiet batch without input warnings or incident updates. A matching recovery is saved. `"all"` saves each analyzed batch. No automatic expiry runs. The SQLite database contains masked evidence in plaintext. Masking is best effort. Minimize sensitive content at the source.
 - Empty files and incomplete lines do not generate reports. A malformed record in a usable batch is excluded according to the offline quality rules. An entirely unusable batch, unreadable file or invalid UTF-8 blocks that source. Fix the file or use a deliberately new source name to start elsewhere. Other sources continue. A one-shot run returns nonzero on a blocked source.
 - Checkpoint and report writes are atomic. A stale concurrent writer rolls back. Deleting a report leaves its source position in place. A shorter file or changed 128-byte suffix before the saved offset is treated as replacement. The reader resumes at byte zero. This is best effort. Unread bytes in a renamed file, same-prefix replacement and rapid rotation can lose or duplicate events.
-- **A batch is an investigation.** Separate files and polling windows have separate reports. For V5 correlation, collect the interleaved service records in one ordered file and propagate the same trace ID. No background merging of previously saved reports occurs.
+- **Incidents** refreshes every 15 seconds while visible. The collector poll interval is independent. Separate batches retain separate reports. V6 groups new failures within one source by service and rule or route. Existing reports are never backfilled. Use one time-ordered stream with full UTC timestamps, shared trace IDs and explicit dependencies to [link failures across batches](offline-engine.md#continuous-incidents).
+- Stop older collectors before upgrading. Back up the local SQLite database with the processes stopped. Start the new application first to apply migration 003, then restart the collector using the same database. Existing offsets survive. Keep a unique name per source. The [guided demo](demo.md) is a separate process that leaves this database alone.
 - For high volume or fragmented streams, consider [OpenTelemetry Collector agents](https://opentelemetry.io/docs/collector/deploy/agent/) or [Fluent Bit Tail](https://docs.fluentbit.io/manual/data-pipeline/inputs/tail) with persisted offsets. A future central receiver needs source authentication, tenant isolation, backpressure, durable deduplication, time windows and retention controls. The browser-facing API is unsuitable for that role.

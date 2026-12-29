@@ -1,5 +1,7 @@
 import json
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Annotated
 
 from dotenv import load_dotenv
@@ -10,10 +12,11 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import monitor
 from .analysis import MAX_BYTES, analyze
 from .findings import sample
 from .knowledge import KB
-from .providers import Investigation, Report, configured, investigate
+from .providers import Adapter, Investigation, Report, configured, investigate
 from .quality import INVALID_TEXT, InputError, invalid_constant, unique_fields
 from .sources import SourceStatus
 from .sources import summaries as source_summaries
@@ -67,17 +70,30 @@ def contract(model):
     }
 
 
-def create_app() -> FastAPI:
-    load_dotenv(ROOT / ".env")
-    options = configured()
+def create_app(*, demo: bool = False) -> FastAPI:
+    if demo:
+        options = {"mock": Adapter("Offline rules")}
+    else:
+        load_dotenv(ROOT / ".env")
+        options = configured()
 
     @asynccontextmanager
     async def lifespan(app):
-        app.state.store = Store()
-        try:
+        with ExitStack() as stack:
+            if demo:
+                from .replay import Replay
+
+                folder = Path(
+                    stack.enter_context(TemporaryDirectory(prefix="logaliser-demo-"))
+                )
+                app.state.store = Store(folder / "demo.db")
+                app.state.replay = Replay(folder)
+            else:
+                app.state.store = Store()
+            stack.callback(app.state.store.engine.dispose)
+            if demo:
+                app.state.replay.advance(app.state.store, 0)
             yield
-        finally:
-            app.state.store.engine.dispose()
 
     app = FastAPI(
         title="Logaliser",
@@ -137,6 +153,7 @@ def create_app() -> FastAPI:
                 "assessment": current.analysis.assessment,
                 "a": current.analysis,
                 "key": key,
+                "demo_mode": demo,
                 "demo": DEMO,
                 "linked": LINKED,
                 "recurring": RECURRING,
@@ -145,6 +162,36 @@ def create_app() -> FastAPI:
                 "default": "gateway" if "gateway" in options else "mock",
             },
         )
+
+    @app.get("/incidents", response_class=HTMLResponse)
+    def incidents_page(request: Request):
+        return TEMPLATES.TemplateResponse(
+            request, "incidents.html", {"demo_mode": demo}
+        )
+
+    @app.get("/api/incidents")
+    def incidents():
+        return {
+            "items": monitor.board(app.state.store),
+            "demo": app.state.replay.summary() if demo else None,
+        }
+
+    @app.get("/api/incidents/{key}")
+    def incident_detail(key: str):
+        item = monitor.detail(app.state.store, key)
+        if not item:
+            raise HTTPException(404, "Incident not found")
+        return item
+
+    if demo:
+
+        @app.post("/api/demo/advance")
+        def advance(step: int = Query(ge=1)):
+            if not app.state.replay.advance(app.state.store, step):
+                raise HTTPException(
+                    409, "Demo advanced in another tab. Refresh before continuing."
+                )
+            return app.state.replay.summary()
 
     @app.get("/api/sources")
     def sources() -> list[SourceStatus]:
@@ -198,8 +245,23 @@ def create_app() -> FastAPI:
                 422,
                 "Check logs, route selection and hosted consent."
                 if model is Investigation
+                else "Check the incident action and revision."
+                if model is monitor.Action
                 else "Check the report IDs or title.",
             ) from None
+
+    @app.post("/api/incidents/{key}/status", openapi_extra=contract(monitor.Action))
+    async def incident_status(key: str, request: Request):
+        change = await submission(request, monitor.Action)
+        try:
+            item = monitor.transition(app.state.store, key, change)
+        except monitor.Conflict:
+            raise HTTPException(
+                409, "This incident changed. Review the latest evidence."
+            ) from None
+        if not item:
+            raise HTTPException(404, "Incident not found")
+        return item
 
     @app.get("/api/history")
     def summaries():

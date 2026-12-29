@@ -1,6 +1,18 @@
-# Offline investigation engine v5
+# Offline investigation engine v6
 
 Choose **Offline rules** in a new investigation. The engine evaluates the sanitized input before a model sample exists. It operates with no external services, embeddings, downloads or training step. The server loads [knowledge.toml](../app/knowledge.toml) at startup using Python's standard TOML reader and a [validated schema](../app/knowledge.py).
+
+## Continuous incidents
+
+Open **Incidents** after starting the [optional collector](server-integration.md). Each report still describes its own batch. The monitor adds a timeline across new batches from a single source. The [checkout demo](demo.md) exercises the same code without a server connection.
+
+- A non-benign error or an HTTP 5xx opens an incident. Warnings and excluded rows alone do not open one. The key combines the source name, service and strongest matching rule or exact HTTP method and path. Other failures use the operation or a generic error bucket. Sparse logs can group unrelated problems, so include service and operation names.
+- A downstream observation can attach to a prior failure when it names that service as a dependency, shares the same recognized trace or request ID and arrives strictly later within five minutes of the first failure. Conflicting request or parent-span evidence blocks the link. The monitor retains up to 256 prior tagged failures, clearing candidates on rotation and pruning them on success or resolution. Display aliases such as T1 are local to one report.
+- **Start investigation** records a human action. A later matching INFO recovery phrase on the same service or a 2xx for the same HTTP route moves an active case to **Recovering**. The event must follow the most recent evidence by at most 24 hours. Silence and an unrelated health check never close it. Unclassified errors require human review.
+- **Resolve** confirms closure. A later failure after recovery or resolution reopens the original incident and increments recurrences. Manually reopening a case does not increment that count. An older, comparable dated error is retained as late evidence without reopening the case. Use full UTC timestamps. Time-only clocks cannot distinguish days, and missing clocks prevent automatic recovery and cross-window links.
+- Severity reflects the strongest retained direct failure. Critical events take precedence, followed by high-impact rules or repeated direct failures. A linked failure adds impact without creating a second direct failure for the same event.
+
+The timeline follows collection order with the latest addition first. The path shows the latest supported sequence. Each batch link opens the original report at its physical line. A matched sequence is a lead for investigation. It cannot establish causality.
 
 ## Cross-service evidence
 

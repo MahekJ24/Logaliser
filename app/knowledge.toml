@@ -1,5 +1,5 @@
 # Literal terms, not regular expressions. Larger weights mean more specific evidence.
-version = "5.0.0"
+version = "6.0.0"
 
 [rules.pool]
 consequences = ["database write failed", "transaction failed", "query timed out", "database request failed"]

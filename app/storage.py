@@ -42,8 +42,8 @@ source_state = Table(
 )
 
 
-def database():
-    path = Path(os.getenv("LOGALISER_DB", "data/logaliser.db"))
+def database(path=None):
+    path = Path(path or os.getenv("LOGALISER_DB", "data/logaliser.db"))
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     return create_engine(URL.create("sqlite", database=str(path)))
 
@@ -53,8 +53,8 @@ class StaleSelection(Exception):
 
 
 class Store:
-    def __init__(self):
-        self.engine = database()
+    def __init__(self, path=None):
+        self.engine = database(path)
         config = Config()
         config.set_main_option("script_location", str(ROOT / "migrations"))
         with self.engine.begin() as conn:
@@ -66,8 +66,8 @@ class Store:
             return self.insert_report(conn, report)
 
     @staticmethod
-    def insert_report(conn, report: Report) -> str:
-        key = uuid4().hex
+    def insert_report(conn, report: Report, key=None) -> str:
+        key = key or uuid4().hex
         category = next(
             (
                 r.finding.category
@@ -114,18 +114,22 @@ class Store:
                 return Report.model_validate(row["snapshot"])
 
     def delete(self, key: str) -> bool:
-        with self.engine.begin() as conn:
-            return bool(
-                conn.execute(reports.delete().where(reports.c.id == key)).rowcount
-            )
+        try:
+            self.delete_selected([key])
+        except StaleSelection:
+            return False
+        return True
 
     def delete_selected(self, ids: list[str]):
+        from .monitor import remove_evidence
+
         with self.engine.begin() as conn:
             for i in range(0, len(ids), 400):
                 batch = ids[i : i + 400]
                 result = conn.execute(reports.delete().where(reports.c.id.in_(batch)))
                 if result.rowcount != len(batch):
                     raise StaleSelection
+                remove_evidence(conn, batch)
 
     def rename(self, key: str, title: str) -> bool:
         with self.engine.begin() as conn:

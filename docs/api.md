@@ -59,6 +59,26 @@ Batch deletion accepts a nonempty list of distinct lowercase report IDs. It dele
 
 Unknown reports return 404. Cross-origin writes return 403. An oversized request envelope returns 413, an unsupported media type 415 and invalid submissions 422. Log text is bounded to 256 KiB in UTF-8, 2,000 physical lines and 4,096 characters per line. The complete JSON envelope is limited to 525,312 bytes. Files selected in the UI are read locally as text and posted as JSON.
 
+## V6 incident monitor
+
+| Method | Resource | Result |
+| --- | --- | --- |
+| GET | `/incidents` | Local incident monitor |
+| GET | `/api/incidents` | `items` ordered by most recent update and `demo` (null in the normal app) |
+| GET | `/api/incidents/{id}` | `incident` summary and `activity` in collection order, including human actions |
+| POST | `/api/incidents/{id}/status` | Updated summary after a valid transition |
+| POST | `/api/demo/advance?step=1` | Only on the disposable demo server. Send the displayed step. Step four resets the exercise |
+
+For a status change, send the revision from the summary in a JSON body.
+
+```json
+{"action":"investigate","revision":"<current revision>"}
+```
+
+Use `investigate` from open, `resolve` from any active state and `reopen` from resolved. Missing IDs return 404. Invalid inputs return 422. A conflicting state, stale revision or unexpected demo step returns 409. Fetch the latest evidence before trying again.
+
+For an evidence entry, open `/reports/{report}#{line}`. Linked failures also reference `previous_report` and `previous_line`. Operator actions have a null report and UTC time. Deleting a report also removes its supporting activity and dependent links. There is no public log receiver. See [collector configuration](server-integration.md).
+
 ## V5 additions
 
 New snapshots include `analysis.events[].context` with report-local `trace`, `request`, `span` and `parent` labels, the recognized `dependency` name and an `invalid` flag. `analysis.assessment.flows` contains cross-service groups. Each group lists its label, services, line IDs, failed line IDs, observed duration and the longest supported path. `hops` holds source and target line IDs, a positive delay in seconds and a basis of `dependency`, `parent_span` or `both`. The evidence graph exposes these as `possible_propagation`. Extended model previews include only links between selected lines.

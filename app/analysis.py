@@ -1,5 +1,6 @@
 """Bounded normalization and masking before scoring, storage or inference."""
 
+import hmac
 import json
 import re
 from collections import Counter
@@ -92,6 +93,7 @@ class Event(BaseModel):
 
 
 class Analysis(BaseModel):
+    _tokens: dict[str, str] = PrivateAttr(default_factory=dict)
     _mask_next: bool = PrivateAttr(default=False)
     events: list[Event]
     levels: dict[str, int]
@@ -321,10 +323,9 @@ def parse_event(line, line_id, quality, events, pools, aliases):
     return event, any(not msg[m.end() :].strip(" \t\"'") for m in SECRET.finditer(msg))
 
 
-def parse_events(lines, quality, continuation=False):
+def parse_events(lines, quality, aliases, continuation=False):
     events = []
     pools = {}
-    aliases = Aliases()
     for i, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -366,6 +367,7 @@ def analyze(
     extended_evidence: bool = False,
     strict_input: bool = False,
     mask_first: bool = False,
+    source_key: bytes | None = None,
 ) -> Analysis:
     if INVALID_TEXT.search(logs):
         raise InputError(
@@ -383,7 +385,8 @@ def analyze(
     if "PRIVATE KEY-----" in logs:
         raise InputError("private_key", "Remove private key blocks before analysis.")
     quality = Quality(lines=len(lines))
-    events, continuation = parse_events(lines, quality, mask_first)
+    aliases = Aliases()
+    events, continuation = parse_events(lines, quality, aliases, mask_first)
     eligible = [e for e in events if not e.excluded]
     if not eligible:
         raise InputError(
@@ -415,5 +418,14 @@ def analyze(
         assessment=assessment,
         insights=insights,
     )
+    if source_key:
+        # Opaque join keys stay private to the collector and out of JSON snapshots.
+        analysis._tokens = {
+            alias: hmac.digest(
+                source_key, (prefix + ":" + raw).encode(), "sha256"
+            ).hex()
+            for prefix, pool in aliases.values.items()
+            for raw, alias in pool.items()
+        }
     analysis._mask_next = continuation
     return analysis

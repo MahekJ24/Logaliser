@@ -1,12 +1,15 @@
 """Persist an offline report and its checkpoint together without saving connection details."""
 
 from datetime import UTC, datetime
+from secrets import token_hex
 from typing import Literal
+from uuid import uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
+from .monitor import Bridge, track
 from .providers import Report
 from .storage import Store, reports, source_state
 
@@ -26,6 +29,8 @@ class SourceStatus(BaseModel):
 
 class Cursor(SourceStatus):
     identity: str
+    join_key: str = Field(default_factory=lambda: token_hex(32))
+    trail: list[Bridge] = []
     anchor: str = ""
     initialized: bool = False
     skipping: bool = False
@@ -57,13 +62,13 @@ class StaleCursor(Exception):
     """Another collector has committed this poll. Drop the duplicate batch."""
 
 
-def commit_poll(store: Store, cursor: Cursor, report: Report | None) -> SourceStatus:
+def commit_poll(
+    store: Store, cursor: Cursor, report: Report | None, *, issues_only=False
+) -> SourceStatus:
     state = cursor.model_copy()
     state.checked = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
     state.version += 1
     with store.engine.begin() as conn:
-        if report:
-            state.last_report = store.insert_report(conn, report)
         values = {"state": state.model_dump(), "version": state.version}
         if cursor.version:
             stmt = (
@@ -82,4 +87,22 @@ def commit_poll(store: Store, cursor: Cursor, report: Report | None) -> SourceSt
             )
         if conn.execute(stmt).rowcount != 1:
             raise StaleCursor
+        if report:
+            report_id = uuid4().hex
+            changed = track(conn, state, report, report_id)
+            data = report.analysis
+            if (
+                issues_only
+                and not changed
+                and data.insights.state == "quiet"
+                and not data.quality.issue_count
+            ):
+                state.detail += " Quiet batch omitted from history."
+            else:
+                state.last_report = store.insert_report(conn, report, report_id)
+            conn.execute(
+                source_state.update()
+                .where(source_state.c.name == state.name)
+                .values(state=state.model_dump())
+            )
     return SourceStatus.model_validate(state.model_dump())

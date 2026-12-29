@@ -1170,3 +1170,21 @@ code {
     flex-wrap: wrap;
   }
 }
+.board-link {
+  color: white;
+  font-size: 14px;
+  padding: 9px 12px;
+}
+@media (max-width: 760px) {
+  .nav .board-link {
+    font-size: 12px;
+    padding: 8px 5px;
+  }
+}
+@media (max-width: 380px) {
+  .nav button,
+  .nav .board-link {
+    padding: 8px 3px;
+    font-size: 11px;
+  }
+}

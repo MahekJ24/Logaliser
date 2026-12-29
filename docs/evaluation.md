@@ -35,6 +35,19 @@ The baseline was commit `8ce7180`. A 201 without a structured quality issue coun
 
 The optional `--stress` run sends 1,000 seeded preview requests with field changes and truncation. It checks for controlled responses, retained masking and empty history. These inputs have no per-case diagnostic labels. Neither suite measures production accuracy, concurrency or throughput.
 
+## V6 continuous incidents
+
+Run `uv run --locked pytest -q tests/test_monitor.py tests/test_demo.py`. The monitor tests append real file records across polls, reopen SQLite, exercise mismatched IDs and clocks, force a rollback, rotate a file and delete supporting evidence. The [demo test](../tests/test_demo.py) drives the HTTP API and checks every evidence line against its saved report.
+
+| Batch | Expected ledger state after ingestion | Direct failures | Linked failures | Recurrences |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Open, then start investigating | 1 | 0 | 0 |
+| 2 | Investigating, with an independent DNS case | 1 | 2 | 0 |
+| 3 | Recovering, then confirm resolution | 1 | 2 | 0 |
+| 4 | Open under the original ID | 2 | 4 | 1 |
+
+The labelled single-report evaluation below tests a different layer. Its scores do not estimate production incident-grouping accuracy.
+
 ## V5 correlation and collection
 
 [Tracing tests](../tests/test_tracing.py) cover mixed ID formats, W3C headers, ambiguous parents, unrelated failures, incompatible times, aliases in prompts, successful retries and a 2,000-event path. [Collector tests](../tests/test_collect.py) cover restarts, truncation, partial records, split credentials, blocked files, read interruptions, stale writers, quiet batches and deleted history.

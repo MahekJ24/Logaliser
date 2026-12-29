@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Logaliser · Incident monitor</title>
+<link rel="stylesheet" href="/static/incidents.css">
+<script src="/static/incidents.js" defer></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<a href="/" class="brand"><svg aria-hidden="true" viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Logaliser</a>
+{% if demo_mode %}<span class="demo-flag">Offline demo</span>{% endif %}
+<a href="/" class="back">Investigations <span aria-hidden="true">→</span></a>
+</div></header>
+<main class="wrap">
+<div class="bar heading"><h1>Incident monitor</h1><span id="count" role="status"></span><button id="refresh" class="quiet">↻ Refresh</button></div>
+{% if demo_mode %}
+<section id="demo" class="bar" aria-label="Checkout replay" hidden>
+<div class="progress"><b id="step"></b><div id="track"></div></div>
+<div id="scene" aria-live="polite"><h2 id="topic"></h2><p id="description"></p></div>
+<button id="advance"></button>
+</section>
+{% endif %}
+<p id="error" role="alert" hidden></p>
+<div class="columns">
+<aside aria-label="Incident list">
+<div class="bar tools"><h2>Incidents</h2>
+<select id="filter" aria-label="Filter by status"><option value="all">All states</option><option value="active">Active</option><option value="resolved">Resolved</option></select></div>
+<div id="list">Checking for incidents…</div>
+</aside>
+<section id="case" aria-label="Selected incident" hidden></section>
+<section id="empty" hidden>
+<h2>No incidents here</h2>
+<p id="hint"></p>
+<a href="/">Open investigations →</a>
+</section>
+</div>
+<footer>{% if demo_mode %}Synthetic checkout logs · Temporary history · No gateway calls{% else %}Collected logs only · Refreshes every 15 seconds · Manual reports stay in History{% endif %}</footer>
+</main>
+</body>
+</html>
