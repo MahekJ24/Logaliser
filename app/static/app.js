@@ -46,14 +46,24 @@ byId("term").oninput = ({ target }) => {
   }
   byId("noRules").hidden = rules.some((rule) => !rule.hidden);
 };
-byId("history").onclick = () => byId("past").showModal();
+
 byId("new").onclick = () => editor.showModal();
 document.querySelectorAll(".close").forEach((button) => {
   button.onclick = () => button.closest("dialog").close();
 });
 
 const routes = () => new FormData(job).getAll("route");
+let revision = 0;
 function resetConsent() {
+  revision++;
+  const input = logs.value;
+  const lines = input
+    ? input.split("\n").length - Number(input.endsWith("\n"))
+    : 0;
+  const bytes = new TextEncoder().encode(input).length;
+  byId("inputStats").textContent =
+    lines.toLocaleString() + " lines · " + bytes.toLocaleString() + " bytes";
+  byId("previewQuality").hidden = true;
   hosted.checked = fallback.checked = false;
   byId("hostedRow").hidden = !routes().some((r) =>
     ["gateway", "openai", "gemini"].includes(r),
@@ -65,6 +75,7 @@ function resetConsent() {
 resetConsent();
 logs.oninput = resetConsent;
 extended.onchange = resetConsent;
+byId("strictInput").onchange = resetConsent;
 document
   .querySelectorAll("[name=route]")
   .forEach((box) => (box.onchange = resetConsent));
@@ -98,8 +109,21 @@ byId("file").onchange = async (event) => {
     byId("error").textContent = "File exceeds 256 KiB.";
     return;
   }
-  logs.value = await file.text();
-  resetConsent();
+  const reading = revision;
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(
+      await file.arrayBuffer(),
+    );
+    if (reading !== revision) return;
+    logs.value = text;
+    resetConsent();
+    if (!text.trim())
+      byId("error").textContent = "This file contains no events.";
+  } catch {
+    if (reading === revision)
+      byId("error").textContent =
+        "Cannot read this file as UTF-8 text. Check the encoding and try again.";
+  }
 };
 
 async function submit(preview) {
@@ -128,20 +152,42 @@ async function submit(preview) {
         allow_hosted: hosted.checked,
         allow_fallback: fallback.checked,
       };
+  body.strict_input = byId("strictInput").checked;
   body.extended_evidence = extended.checked;
   for (const field of job.elements) field.disabled = true;
   run.textContent = preview ? "Preparing preview…" : "Investigating…";
   try {
-    const response = await fetch(preview ? "/api/preview" : "/api/reports", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const response = await fetch(
+      preview ? "/api/preview?details=true" : "/api/reports",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      },
+    );
     const data = await response.json();
+    const quality = byId("previewQuality");
+    quality.hidden = !data.quality?.issue_count;
+    if (!quality.hidden) {
+      const q = data.quality;
+      const summary = document.createElement("strong");
+      summary.textContent =
+        "Input issues · " +
+        q.issue_count +
+        " flagged · " +
+        q.excluded +
+        " excluded";
+      quality.replaceChildren(summary);
+      for (const issue of q.issues) {
+        const detail = document.createElement("p");
+        detail.textContent = issue.line + " · " + issue.message;
+        quality.append(detail);
+      }
+    }
     if (!response.ok) {
       error.textContent = data.detail;
     } else if (preview) {
-      sample.textContent = JSON.stringify(data, null, 2);
+      sample.textContent = JSON.stringify(data.sample, null, 2);
       sample.hidden = false;
     } else {
       location.assign(data.url);
@@ -159,35 +205,3 @@ job.onsubmit = (event) => {
   event.preventDefault();
   submit(false);
 };
-const remove = byId("delete");
-if (remove)
-  remove.onclick = async () => {
-    if (!confirm("Delete this report from local history?")) return;
-    const response = await fetch("/api/reports/" + remove.dataset.id, {
-      method: "DELETE",
-    });
-    if (response.ok) location.assign("/");
-    else alert("Unable to delete report.");
-  };
-let offset = 20;
-const more = byId("more");
-if (more)
-  more.onclick = async () => {
-    more.disabled = true;
-    try {
-      const entries = await (
-        await fetch("/api/reports?offset=" + offset)
-      ).json();
-      for (const entry of entries) {
-        const link = document.createElement("a");
-        link.className = "saved";
-        link.href = "/reports/" + entry.id;
-        link.textContent = entry.title + " · " + entry.created + " UTC";
-        more.before(link);
-      }
-      offset += entries.length;
-      more.hidden = entries.length < 20;
-    } finally {
-      more.disabled = false;
-    }
-  };

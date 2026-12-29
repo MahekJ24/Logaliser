@@ -30,6 +30,10 @@ def database():
     return create_engine(URL.create("sqlite", database=str(path)))
 
 
+class StaleSelection(Exception):
+    """Roll back the entire operation when any of the requested IDs no longer exists."""
+
+
 class Store:
     def __init__(self):
         self.engine = database()
@@ -49,25 +53,26 @@ class Store:
             ),
             "Unclassified",
         )
+        count = sum(not e.excluded for e in report.analysis.events)
         with self.engine.begin() as conn:
             conn.execute(
                 reports.insert().values(
                     id=key,
                     created=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
-                    title=f"{category.title()} · {len(report.analysis.events)} events",
+                    title=f"{category.title()} · {count} {'event' if count == 1 else 'events'}",
                     snapshot=report.model_dump(),
                 )
             )
         return key
 
-    def recent(self, offset: int = 0):
+    def recent(self, offset: int = 0, limit: int | None = 20):
         with self.engine.connect() as conn:
             return (
                 conn.execute(
                     select(reports.c.id, reports.c.created, reports.c.title)
                     .order_by(reports.c.created.desc(), reports.c.id)
                     .offset(offset)
-                    .limit(20)
+                    .limit(limit)
                 )
                 .mappings()
                 .all()
@@ -87,4 +92,20 @@ class Store:
         with self.engine.begin() as conn:
             return bool(
                 conn.execute(reports.delete().where(reports.c.id == key)).rowcount
+            )
+
+    def delete_selected(self, ids: list[str]):
+        with self.engine.begin() as conn:
+            for i in range(0, len(ids), 400):
+                batch = ids[i : i + 400]
+                result = conn.execute(reports.delete().where(reports.c.id.in_(batch)))
+                if result.rowcount != len(batch):
+                    raise StaleSelection
+
+    def rename(self, key: str, title: str) -> bool:
+        with self.engine.begin() as conn:
+            return bool(
+                conn.execute(
+                    reports.update().where(reports.c.id == key).values(title=title)
+                ).rowcount
             )

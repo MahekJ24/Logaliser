@@ -2,7 +2,7 @@
 
 Logaliser is a self-hosted workbench for investigating application failures. Paste a log excerpt, inspect recurring errors and follow a hypothesis back to the lines that support it. Run the same evidence through a local model, an LLM gateway or a hosted model to compare their findings side by side.
 
-**Offline investigation engine v4** scans every parsed event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
+**Offline investigation engine v4.1** checks input quality and scans every usable event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
 
 ![Recurring storage exhaustion in the offline v4 reports example](docs/v4.png)
 
@@ -34,6 +34,22 @@ In the report, filter the timeline to `reports`. Disk usage drops from 100% to 6
 
 History preserves the original findings. To use v4 on an earlier incident, submit its sanitized source again.
 
+### Check a damaged log
+
+Paste this into **New investigation** and choose **Preview sampled data**.
+
+```log
+11:00:00 ERROR GET /buy 500
+{"message":"GET /ghost 500"
+25:61:00 INFO GET /buy 200
+```
+
+Logaliser excludes the truncated JSON at L2. It keeps the request at L3, flags the clock and leaves the original failure open. The evidence contains L1 and L3. Click a warning in the report to locate the affected line. With **Strict input** enabled, either defect stops investigation before scoring, inference or storage. Inputs without usable events are always rejected. [Input handling and limitations](docs/offline-engine.md#input-quality).
+
+### Manage saved reports
+
+Open **History** to search by title or ID, sort, rename, download JSON or delete reports. Select individual rows across pages or use **Select all** for every report matching the current search. Changing the search clears your selection. Review the count before confirming permanent deletion. The sample stays separate from saved history. Renaming a history entry leaves its original analysis intact.
+
 ### Docker demo
 
 ```sh
@@ -60,7 +76,7 @@ Choose up to three routes per investigation. The UI preselects the gateway when 
 
 ## Documentation
 
-- [Offline engine v4](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
+- [Offline engine v4.1](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
 - [Gateway walkthrough and native providers](docs/providers.md) covers the first request, consent, mock behaviour and troubleshooting.
 - [API reference](docs/api.md) includes runnable examples, limits and error handling.
 - [Architecture and data handling](docs/architecture.md) describes parsing, inference boundaries, persistence and limitations.
@@ -73,8 +89,9 @@ uv run ruff format --check
 uv run ruff check
 uv run pytest -q --cov=app --cov-fail-under=85
 uv run python -m evaluations.run
+uv run python -m evaluations.robustness --strict
 uv run python -m evaluations.compare --strict
 uv run python -m evaluations.compare --cases evaluations/extra.json --strict
 ```
 
-The offline checks require no credentials. CI checks 50 classification fixtures and compares 100 synthetic incidents against [labelled results](docs/evaluation.md). Evaluate real model quality separately with independently labelled incidents.
+The offline checks require no credentials. CI checks 75 input-handling cases and 50 classification fixtures, then compares 100 synthetic incidents against [labelled results](docs/evaluation.md). Evaluate real model quality separately with independently labelled incidents.

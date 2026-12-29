@@ -10,7 +10,18 @@ from pydantic import BaseModel
 from .correlation import explain, select_evidence
 from .engine import Assessment, assess
 from .incident import Insights, investigate_events
-from .telemetry import OPERATION, SERVICE, RequestLog, readings, request_log, tag
+from .quality import (
+    INVALID_TEXT,
+    BadRecord,
+    InputError,
+    Quality,
+    check_clocks,
+    check_numbers,
+    checked_request,
+    invalid_constant,
+    unique_fields,
+)
+from .telemetry import JSON_METRICS, OPERATION, SERVICE, RequestLog, readings, tag
 
 MAX_BYTES = 256 * 1024
 MAX_LINES = 2000
@@ -69,6 +80,8 @@ class Event(BaseModel):
     pattern: str
     count: int = 1
     masked: bool
+    excluded: bool = False
+    invalid_time: bool = False
     critical: bool = False
     service: str = ""
     operation: str = ""
@@ -83,6 +96,7 @@ class Analysis(BaseModel):
     masked: int
     evidence: list[str]
     # Existing SQLite snapshots predate engine v3.
+    quality: Quality | None = None
     assessment: Assessment | None = None
     insights: Insights | None = None
 
@@ -100,26 +114,72 @@ def normalize(stamp: str) -> str:
         return ""
 
 
-def fields(line: str) -> tuple[str, str, str, dict, str]:
+def fields(line: str, quality: Quality, line_id: str):
     item = {}
     prefix = COMPOSE.match(line)
     source = prefix[0].split("|")[0].strip() if prefix else ""
     msg, level, stamp = COMPOSE.sub("", line), "", ""
+    bad_stamp = False
+    if re.match(r'^\[\s*(?:\{|\[|\]|")', msg) or re.match(
+        r"^<(?:!doctype|html)\b", msg, re.I
+    ):
+        raise BadRecord(
+            "unsupported_format", "Use text logs or one JSON object per line."
+        )
     if msg.startswith("{"):
         try:
-            item = json.loads(msg)
+            item = json.loads(
+                msg, object_pairs_hook=unique_fields, parse_constant=invalid_constant
+            )
+        except BadRecord:
+            raise
         except (ValueError, RecursionError):
-            item = {}
-        if isinstance(item, dict):
-            body = item.get("message", item.get("msg", msg))
-            if isinstance(body, str):
-                msg = body
-            level = str(
-                item.get("level", item.get("severity", item.get("loglevel", "")))
-            ).upper()
-            stamp = str(item.get("timestamp", item.get("time", "")))
-    if not STAMP.fullmatch(stamp):
-        stamp = ""
+            raise BadRecord(
+                "malformed_json", "Incomplete, invalid or excessively nested JSON."
+            ) from None
+        # Never feed arbitrary field contents back into the free-text matchers.
+        body = item.get("message", item.get("msg", ""))
+        if not isinstance(body, str) or INVALID_TEXT.search(body):
+            raise BadRecord("invalid_message", "Expected a plain text JSON message.")
+        if "message" in item and "msg" in item and item["msg"] != body:
+            raise BadRecord("conflicting_message", "JSON message fields disagree.")
+        if not body.strip() and not any(
+            k in item for k in ("method", "http.request.method", *JSON_METRICS)
+        ):
+            raise BadRecord(
+                "missing_message",
+                "Expected a message, HTTP request or named measurement.",
+            )
+        msg = body.strip()
+        levels = [
+            str(item[k]).upper() for k in ("level", "severity", "loglevel") if k in item
+        ]
+        if any(not LEVEL.fullmatch(value) for value in levels):
+            raise BadRecord(
+                "invalid_level",
+                "Unsupported JSON level. Check the level or severity field.",
+            )
+        if levels:
+            level = levels[0]
+            if match := LEVEL.match(msg.lstrip("[")):
+                if msg.startswith("[") or match[1].isupper():
+                    levels.append(match[1].upper())
+            if len({ALIASES.get(value, value) for value in levels}) > 1:
+                raise BadRecord(
+                    "conflicting_level",
+                    "Message and structured severity levels disagree.",
+                )
+        stamp = str(item.get("timestamp", item.get("time", "")))
+        if "timestamp" in item or "time" in item:
+            match = STAMP.fullmatch(stamp)
+            bad_stamp = not match
+            stamp = match[1] if match else ""
+            if (
+                "timestamp" in item
+                and "time" in item
+                and item["time"] != item["timestamp"]
+            ):
+                bad_stamp = True
     if not stamp and (match := SYSLOG.match(msg) or STAMP.match(msg)):
         stamp = match[1]
         msg = msg[match.end() :].lstrip()
@@ -127,22 +187,26 @@ def fields(line: str) -> tuple[str, str, str, dict, str]:
         try:
             stamp = datetime.strptime(access[1], "%d/%b/%Y:%H:%M:%S %z").isoformat()
         except ValueError:
-            pass
-    if not LEVEL.fullmatch(level):
+            bad_stamp = True
+    normalized = normalize(stamp) if stamp else ""
+    if bad_stamp or (stamp and not normalized):
+        bad_stamp = True
+        quality.flag(
+            line_id,
+            "invalid_time",
+            "Invalid timestamp. Time correlation is disabled for this event.",
+        )
+        normalized = ""
+    if not level:
         level = "OTHER"
         if not LEVEL.match(msg.lstrip("[")):
             msg = THREAD.sub("", msg)
         if match := LEVEL.match(msg.lstrip("[")):
             level = match[1].upper()
             msg = msg.lstrip("[")[match.end() :].lstrip("]: -")
-    msg = msg.encode("utf-8", "replace").decode().strip() or "(empty message)"
-    return (
-        normalize(stamp) if stamp else "",
-        level,
-        msg,
-        item if isinstance(item, dict) else {},
-        source,
-    )
+    if not msg and not item:
+        raise BadRecord("empty_message", "Missing message after the log prefix.")
+    return normalized, level, msg or "(structured event)", item, source, bad_stamp
 
 
 ACTIVITY = re.compile(
@@ -153,94 +217,184 @@ ACTIVITY = re.compile(
 )
 
 
-def parse_events(lines: list[str]) -> list[Event]:
+def parse_event(line, line_id, quality, events, pools):
+    stamp, level, msg, item, source, bad_stamp = fields(line.strip(), quality, line_id)
+    cleaned = redact(msg)
+    trace = (
+        level == "OTHER"
+        and msg.startswith("Traceback (most recent call last)")
+        and events
+        and events[-1].level == "ERROR"
+    )
+    if trace:
+        level = "ERROR"
+        source = events[-1].service
+    service = tag(item.get("service", item.get("service.name", source)))
+    named_services = [tag(item[k]) for k in ("service", "service.name") if k in item]
+    named_services.extend(tag(m[1]) for m in SERVICE.finditer(cleaned))
+    if len(set(named_services)) > 1:
+        raise BadRecord(
+            "conflicting_service", "Service names disagree within this event."
+        )
+    if named_services and not named_services[0]:
+        quality.flag(
+            line_id,
+            "invalid_service",
+            "Unsupported service identifier. Check the service field.",
+        )
+    if not service and (svc := SERVICE.search(cleaned)):
+        service = tag(svc[1])
+    operation = tag(item.get("operation"))
+    if not operation and (op := OPERATION.search(cleaned)):
+        operation = tag(op[1])
+    if not operation and (activity := ACTIVITY.search(cleaned)):
+        operation = activity[1].lower()
+    # Keep only selected tags and query-free paths in structured data.
+    if redact(service) != service:
+        service = ""
+    if redact(operation) != operation:
+        operation = ""
+    http = checked_request(cleaned, item, quality, line_id)
+    if http and redact(http.path) != http.path:
+        http = None
+    metrics = readings(cleaned, http is not None, item)
+    if (
+        item
+        and not item.get("message", item.get("msg", "")).strip()
+        and not (metrics or http)
+    ):
+        raise BadRecord(
+            "empty_record", "No usable message, measurement or HTTP request."
+        )
+    lifecycle = re.match(
+        r"^(?:build|deploy(?:ment)?|job|application|service|server|worker|migration) (?:completed|started|failed|stopped|succeeded|finished|restarted)\b",
+        msg,
+        re.I,
+    )
+    stack_frame = (
+        events
+        and not events[-1].excluded
+        and re.match(r"(?:File |at |Caused by:|[\w.]+(?:Error|Exception):)", msg)
+    )
+    if not (
+        level != "OTHER"
+        or item
+        or stamp
+        or service
+        or http
+        or metrics
+        or stack_frame
+        or lifecycle
+    ):
+        raise BadRecord(
+            "unrecognized", "No recognizable log prefix, measurement or HTTP request."
+        )
+    check_numbers(cleaned, item, metrics, quality, line_id, pools, service)
+    critical = level in {"FATAL", "CRITICAL"}
+    level = ALIASES.get(level, level)
+    pattern = re.sub(
+        r"\b(?:[0-9a-f]{8,}[-\w]*|\d+(?:\.\d+)?(?:ms|s)|\d{4,})\b",
+        "*",
+        cleaned,
+        flags=re.I,
+    )
+    event = Event(
+        id=line_id,
+        time=stamp,
+        invalid_time=bad_stamp,
+        level=level,
+        message=cleaned,
+        masked=msg != cleaned,
+        critical=critical,
+        service=service,
+        operation=operation,
+        http=http,
+        measurements=metrics,
+        pattern=f"{level} {pattern}",
+    )
+    return event, any(not msg[m.end() :].strip(" \t\"'") for m in SECRET.finditer(msg))
+
+
+def parse_events(lines, quality):
     events = []
+    pools = {}
     continuation = False
     for i, line in enumerate(lines, 1):
         if not line.strip():
             continue
-        item, source = {}, ""
-        if continuation:
-            # Do not parse the continuation as a timestamp or structured data.
-            stamp, level, msg, cleaned = "", "OTHER", "", "[redacted]"
-            continuation = False
-        else:
-            stamp, level, msg, item, source = fields(line.strip())
-            continuation = any(
-                not msg[m.end() :].strip(" \t\"'") for m in SECRET.finditer(msg)
+        line_id = f"L{i}"
+        try:
+            if continuation:
+                continuation = False
+                event = Event(
+                    id=line_id,
+                    time="",
+                    level="OTHER",
+                    message="[redacted]",
+                    masked=True,
+                    pattern="OTHER [redacted]",
+                )
+            else:
+                event, continuation = parse_event(line, line_id, quality, events, pools)
+        except BadRecord as exc:
+            quality.flag(line_id, exc.code, str(exc))
+            quality.excluded += 1
+            event = Event(
+                id=line_id,
+                time="",
+                level="OTHER",
+                message="[Excluded from analysis]",
+                masked=False,
+                pattern="",
+                excluded=True,
             )
-            cleaned = redact(msg)
-        trace = (
-            level == "OTHER"
-            and msg.startswith("Traceback (most recent call last)")
-            and events
-            and events[-1].level == "ERROR"
-        )
-        if trace:
-            level = "ERROR"
-            source = events[-1].service
-        service = tag(item.get("service", item.get("service.name", source)))
-        if not service and (svc := SERVICE.search(cleaned)):
-            service = tag(svc[1])
-        operation = tag(item.get("operation"))
-        if not operation and (op := OPERATION.search(cleaned)):
-            operation = tag(op[1])
-        if not operation and (activity := ACTIVITY.search(cleaned)):
-            operation = activity[1].lower()
-        # Keep only selected tags and query-free paths in structured data.
-        if redact(service) != service:
-            service = ""
-        if redact(operation) != operation:
-            operation = ""
-        http = request_log(cleaned, item)
-        if http and redact(http.path) != http.path:
-            http = None
-        metrics = readings(cleaned, http is not None, item)
-        critical = level in {"FATAL", "CRITICAL"}
-        level = ALIASES.get(level, level)
-        pattern = re.sub(
-            r"\b(?:[0-9a-f]{8,}[-\w]*|\d+(?:\.\d+)?(?:ms|s)|\d{4,})\b",
-            "*",
-            cleaned,
-            flags=re.I,
-        )
-        events.append(
-            Event(
-                id=f"L{i}",
-                time=stamp,
-                level=level,
-                message=cleaned,
-                masked=msg != cleaned,
-                critical=critical,
-                service=service,
-                operation=operation,
-                http=http,
-                measurements=metrics,
-                pattern=f"{level} {pattern}",
-            )
-        )
+        events.append(event)
     return events
 
 
-def analyze(logs: str, *, extended_evidence: bool = False) -> Analysis:
+def analyze(
+    logs: str, *, extended_evidence: bool = False, strict_input: bool = False
+) -> Analysis:
+    if INVALID_TEXT.search(logs):
+        raise InputError(
+            "invalid_encoding",
+            "Use UTF-8 text without binary controls or replacement characters.",
+        )
     if len(logs.encode()) > MAX_BYTES:
-        raise ValueError("Log size exceeds 256 KiB")
-    lines = logs.splitlines()
-    if len(lines) > MAX_LINES or any(len(line) > 4096 for line in lines):
-        raise ValueError("Use up to 2,000 lines of at most 4,096 characters each")
+        raise InputError("too_large", "Log size exceeds 256 KiB.")
+    lines = logs.removeprefix("\ufeff").splitlines()
+    if len(lines) > MAX_LINES:
+        raise InputError("too_many_lines", "Use at most 2,000 lines.")
+    for i, line in enumerate(lines, 1):
+        if len(line) > 4096:
+            raise InputError("line_too_long", f"L{i} exceeds 4,096 characters.")
     if "PRIVATE KEY-----" in logs:
-        raise ValueError("Remove private key blocks before analysis")
-    events = parse_events(lines)
-    if not events:
-        raise ValueError("Add at least one log event")
-    counts = Counter(e.pattern for e in events)
+        raise InputError("private_key", "Remove private key blocks before analysis.")
+    quality = Quality(lines=len(lines))
+    events = parse_events(lines, quality)
+    eligible = [e for e in events if not e.excluded]
+    if not eligible:
+        raise InputError(
+            "no_events",
+            "No usable events. Add a level, timestamp, HTTP request or JSON log message.",
+            quality,
+        )
+    check_clocks(events, quality)
+    if strict_input and quality.issue_count:
+        raise InputError(
+            "strict_input",
+            "Strict mode stopped the investigation. Correct the flagged lines and retry.",
+            quality,
+        )
+    counts = Counter(e.pattern for e in eligible)
     for e in events:
         e.count = counts[e.pattern]
-    assessment = assess(events)
-    insights = investigate_events(events, assessment)
-    explain(events, assessment, insights)
-    evidence = select_evidence(events, assessment, insights, extended_evidence)
+    assessment = assess(eligible)
+    insights = investigate_events(eligible, assessment)
+    explain(eligible, assessment, insights)
+    evidence = select_evidence(eligible, assessment, insights, extended_evidence)
     return Analysis(
+        quality=quality,
         events=events,
         levels=dict(Counter(e.level for e in events)),
         patterns=len(counts),

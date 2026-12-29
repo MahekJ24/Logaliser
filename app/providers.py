@@ -27,6 +27,7 @@ class Investigation(BaseModel):
     allow_hosted: bool = False
     allow_fallback: bool = False
     extended_evidence: bool = False
+    strict_input: bool = False
 
     @model_validator(mode="after")
     def permissions(self):
@@ -254,7 +255,9 @@ async def investigate(
 ) -> Report:
     if any(route not in options for route in job.routes):
         raise ValueError("Configure every selected route before running")
-    analysis = analyze(job.logs, extended_evidence=job.extended_evidence)
+    analysis = analyze(
+        job.logs, extended_evidence=job.extended_evidence, strict_input=job.strict_input
+    )
     async with httpx.AsyncClient(
         transport=transport, trust_env=False, follow_redirects=False, timeout=95
     ) as client:

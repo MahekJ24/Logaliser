@@ -5,6 +5,7 @@
 <title>Logaliser · Investigation</title>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/app.js" defer></script>
+<script src="/static/history.js" defer></script>
 </head>
 <body>
 {% macro icon(path) %}<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{path}}"/></svg>{% endmacro %}
@@ -24,8 +25,16 @@
 {{ a.evidence|length }} sampled events{% if assessment and assessment.extended_evidence %} with context{% endif %} <b>·</b> {{a.masked}} {{ 'line' if a.masked==1 else 'lines' }} masked
 {% if a.levels.get('OTHER') %}<b>·</b> {{a.levels.OTHER}} without a recognized level{% endif %}
 </div>
+{% if a.quality and a.quality.issue_count %}
+<details class="quality" open>
+<summary>Input quality · {{a.quality.issue_count}} {{'issue' if a.quality.issue_count==1 else 'issues'}} · {{assessment.scanned}} analyzed · {{a.quality.excluded}} excluded</summary>
+<ul>{% for item in a.quality.issues %}<li><a href="#{{item.line}}">{{item.line}} ↘</a>
+{{item.message}}{% if by_id[item.line].excluded %} Line excluded.{% endif %}</li>{% endfor %}</ul>
+{% if a.quality.issue_count>a.quality.issues|length %}<p>Showing the first {{a.quality.issues|length}} issues.</p>{% endif %}
+</details>
+{% endif %}
 <section class="metrics card">
-{% for name,value,kind in [('Events',a.events|length,''),('Errors',a.levels.get('ERROR',0),'ERROR'),('Warnings',a.levels.get('WARN',0),'WARN'),('Patterns',a.patterns,'')] %}
+{% for name,value,kind in [('Events',assessment.scanned if a.quality else a.events|length,''),('Errors',a.levels.get('ERROR',0),'ERROR'),('Warnings',a.levels.get('WARN',0),'WARN'),('Patterns',a.patterns,'')] %}
 <div><small>{{name}}</small><strong class="{{kind}}">{{value}}</strong></div>
 {% endfor %}
 <div class="activity"><small>Event sequence</small>
@@ -71,17 +80,32 @@
 <tbody>{% for e in a.events %}
 <tr id="{{e.id}}" data-level="{{e.level}}" data-sampled="{{ 1 if e.id in a.evidence else 0 }}">
 <td>{{e.id}}</td><td title="{{e.time}}">{{ e.time[11:19] if 'T' in e.time else e.time or '—' }}</td>
-<td><span class="badge {{e.level}}">{{e.level}}</span></td><td>{% if e.service %}<span class="service">{{e.service}}</span> {% endif %}{{e.message}}</td><td>{{e.count}}×</td>
+<td><span class="badge {{e.level}}">{{e.level}}</span></td><td>{% if e.service %}<span class="service">{{e.service}}</span> {% endif %}{{e.message}}</td><td>{{"—" if e.excluded else e.count|string ~ "×"}}</td>
 </tr>{% endfor %}</tbody></table>
 </div></section>
 <p class="note">Events follow file order. Count shows matching patterns across the full input. Check the evidence before acting on a finding.</p>
 </main>
 {% include "dictionary.html" %}
-<dialog id="past"><div class="line"><h2>History</h2><button class="close plain" aria-label="Close">×</button></div>
-<a class="saved" href="/">Checkout service disruption <small>Sample report</small></a>
-{% for row in recent %}<a class="saved" href="/reports/{{row.id}}">{{row.title}} <small>{{row.created}} UTC · {{row.id[:8]}}</small></a>
-{% else %}<p>New investigations will appear here.</p>{% endfor %}
-{% if recent|length==20 %}<button id="more" class="plain">Load more</button>{% endif %}</dialog>
+<dialog id="past" aria-labelledby="historyTitle">
+<div class="line"><h2 id="historyTitle">History</h2><button class="close plain" aria-label="Close">×</button></div>
+<div class="history-tools">
+<input type="search" id="findReports" placeholder="Search title or ID" aria-label="Search history">
+<select id="orderReports" aria-label="Sort history"><option value="recent">Newest first</option><option value="oldest">Oldest first</option><option value="title">Title A–Z</option></select>
+</div>
+<div class="history-tools">
+<label><input type="checkbox" id="selectAll"> <span id="allLabel">Select all</span></label>
+<span id="selection" role="status"></span>
+<button id="clearSelection" class="plain">Clear</button>
+<button id="deleteSelected" disabled>Delete selected</button>
+</div>
+<p id="historyError" role="alert"></p>
+<div id="historyList"></div>
+<div class="history-tools" id="historyPages">
+<button class="plain" id="prevPage">← Previous</button>
+<span id="pageInfo"></span><button class="plain" id="nextPage">Next →</button>
+</div>
+<a class="saved" href="/">Open checkout sample</a>
+</dialog>
 <dialog id="editor">
 <div class="line"><h2>New investigation</h2><button class="close plain" aria-label="Close">×</button></div>
 <form id="job">
@@ -90,6 +114,8 @@
 <textarea id="logs" required aria-label="Log input" placeholder="Paste text or JSON lines here…"></textarea>
 <template id="recurringData">{{recurring}}</template>
 <template id="exampleData">{{demo}}</template>
+<div id="inputStats" class="note"></div>
+<label><input type="checkbox" id="strictInput"> Strict input · stop if any line has a quality issue</label>
 <p class="note">Up to 256 KiB, 2,000 lines, 4,096 characters per line. Remove secrets first. Parsed events and results are saved in local SQLite.</p>
 <h3>Inference routes</h3>
 <p class="note">Choose up to three to compare. Configure missing routes in .env and restart.</p>
@@ -97,10 +123,11 @@
 <label><input type="checkbox" name="route" value="{{name}}" {{'checked' if name==default}} {{'disabled data-unavailable' if name not in options}}> {{label}}
 {% if name in options and name!='mock' %}<small>{{options[name].model}}</small>{% endif %}</label>{% endfor %}</div>
 <label><input type="checkbox" id="extended"> Extended evidence · up to 16 events with timeline roles and links</label>
-<p class="note">The default sample uses up to 10 events. Offline rules always analyze every line. Preview the selected evidence before sharing with a model.</p>
+<p class="note">The default sample uses up to 10 events. Offline rules scan every usable event. Preview the selected evidence before sharing with a model.</p>
 <label id="fallbackRow"><input type="checkbox" id="fallback"> Allow gateway fallback within policy</label>
 <label id="hostedRow"><input type="checkbox" id="hosted"> Allow hosted processing of sampled events for this run</label>
 <button type="button" class="plain" id="preview">Preview sampled data ↓</button>
+<div id="previewQuality" class="quality" role="status" hidden></div>
 <pre id="sample" hidden></pre>
 <p role="alert" id="error"></p>
 <button id="run">Run investigation →</button>

@@ -36,8 +36,10 @@ def correlate(start: Event, end: Event) -> bool:
     distance = int(end.id[1:]) - int(start.id[1:])
     if start.service != end.service or distance <= 0:
         return False
+    if start.invalid_time or end.invalid_time:
+        return False
     if not start.time or not end.time:
-        return distance <= 30
+        return not (start.time or end.time) and distance <= 30
     seconds = elapsed(start.time, end.time)
     return seconds is not None and seconds <= 300
 

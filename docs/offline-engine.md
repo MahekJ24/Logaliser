@@ -1,4 +1,4 @@
-# Offline investigation engine v4
+# Offline investigation engine v4.1
 
 Choose **Offline rules** in a new investigation. The engine evaluates the sanitized input before a model sample exists. It operates with no external services, embeddings, downloads or training step. The server loads [knowledge.toml](../app/knowledge.toml) at startup using Python's standard TOML reader and a [validated schema](../app/knowledge.py).
 
@@ -14,6 +14,23 @@ Choose **Offline rules** in a new investigation. The engine evaluates the saniti
 
 The storage rule recognizes `no space left` and outranks the generic database rule for the same clause. Inspect the write target, free blocks, inodes and quotas. A health check on another path cannot close the order failure. The final line provides evidence that one order request succeeded. That observation alone cannot prove sustained recovery or causation.
 
+## Input quality
+
+The [ingestion checks](../app/quality.py) run before the dictionary, time correlation, sampling and model calls. The same policy applies to every route. Previewing never saves a report.
+
+| Input | Default action |
+| --- | --- |
+| Binary control bytes, Unicode replacement characters, private key markers, empty input or exceeded limits | Reject before scoring |
+| No usable event, including unrelated prose or a file containing only broken JSON | Reject with an explanation |
+| Broken JSON, duplicate keys, contradictory levels, conflicting service names or contradictory HTTP fields alongside valid records | Exclude the affected rows and retain physical line references |
+| Unsupported HTTP status, invalid measurement, conflicting values or inconsistent pool counts | Flag the issue. Omit invalid interpretations. A raw connection count above an earlier pool size can still be valid after a resize |
+| Invalid, missing or inconsistent clocks | Keep usable message evidence. Avoid unsupported elapsed times and recovery links |
+| Valid events with no known rule match | Return an unknown finding and keep the evidence |
+
+Strict input converts warnings to a rejection. The issue list shows up to 50 entries and keeps the total count. HTML and JSON exports use the same snapshot. Blank lines retain their place in line numbering. Repeated records can be meaningful and are never deduplicated automatically.
+
+Supported signals include known log levels, timestamps, HTTP requests, measured values, service tags, common lifecycle messages, recognizable stack frames and flat JSON log messages. A JSON record with only HTTP or measurement fields needs a usable request or reading. Unknown fields are never turned into searchable free text. An unsupported custom prefix can be excluded. A recognizable prefix can also precede misleading text. A clean result means the checks found no supported defect. It cannot certify completeness, authenticity or factual accuracy. The percentage parser expects a 0–100 scale, which can flag CPU readings aggregated over multiple cores.
+
 ## From input to report
 
 1. [Normalize and mask](../app/analysis.py) the bounded input. Preserve original physical IDs and aggregate repeated patterns without dropping their individual occurrences.
@@ -28,7 +45,7 @@ The default budget is ten events. **Extended evidence** increases it to sixteen 
 
 Keep primary citations first. Prioritize a measured intervention with its adjacent readings, the most relevant route episode and a recovery in another service. Where space permits, add rebounds, signal restorations, possible consequences, open routes, latency peaks, escalation, ranked alternatives and diverse context. Selection is deterministic and returned in file order. The report records a reason per sampled line. A capped preview can omit context even in extended mode.
 
-Each excerpt contains up to 180 message characters. The window can move to include a late matching term. Offline analysis reads every parsed event, including lines outside the preview.
+Each excerpt contains up to 180 message characters. The window can move to include a late matching term. Offline analysis reads every usable event, including lines outside the preview.
 
 ### Episode history and evidence links
 
@@ -125,4 +142,4 @@ Series follow input order. Service is the main scope. HTTP latency and percentil
 
 A missing stage stays absent. Deployment timing is context. A reset alone cannot verify recovery. Each endpoint episode starts with a 5xx. A subsequent 2xx must match service, method and exact path. Another 5xx after a recovery creates a new episode. Client errors are counted separately. A successful health probe on another route cannot close the failed request. Mixed outcomes produce partial recovery. Both the dashboard and JSON expose each episode. The service filter applies to lifecycle events only.
 
-The lifecycle uses a forward window of five minutes from both the first and last failures for a 2xx. When either timestamp is missing, it uses up to 30 physical lines and leaves the duration unknown. Reversed or incompatible clocks cannot produce a duration. Common access logs with a dated offset are supported. The evidence ranking above also imposes its own 30-event bound. If an explicit resource failure remains unresolved, a route success alone can leave the service in partial recovery. A nearby decrease across the resource failure, within any threshold on the final reading, can corroborate a matching route success. A first success measures the observed interval only. Logs may omit requests, duplicate retries or mix independent failures, so counts cannot establish unique users, actual downtime or sustained recovery.
+The lifecycle uses a forward window of five minutes from both the first and last failures for a 2xx. For a stream without timestamps it uses up to 30 physical lines and leaves the duration unknown. A missing clock on one side of a timed pair or an invalid clock cannot establish recovery. Reversed or incompatible clocks cannot produce a duration. Common access logs with a dated offset are supported. The evidence ranking above also imposes its own 30-event bound. If an explicit resource failure remains unresolved, a route success alone can leave the service in partial recovery. A nearby decrease across the resource failure, within any threshold on the final reading, can corroborate a matching route success. A first success measures the observed interval only. Logs may omit requests, duplicate retries or mix independent failures, so counts cannot establish unique users, actual downtime or sustained recovery.

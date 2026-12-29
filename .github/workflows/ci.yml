@@ -23,6 +23,8 @@ jobs:
         run: |
           uv run --locked python -m evaluations.compare --strict
           uv run --locked python -m evaluations.compare --cases evaluations/extra.json --strict
+      - name: Check malformed input, usable evidence and boundary cases
+        run: uv run --locked python -m evaluations.robustness --strict
       - name: Container smoke test
         run: |
           docker compose up --build --wait --wait-timeout 90

@@ -15,7 +15,7 @@ def test_parser_and_normalization():
     assert a.events[0].time == "2026-02-20T03:30:00Z"
     assert a.events[1].id == "L3"
     assert a.events[2].message == "offline"
-    assert a.events[3].message == "{broken"
+    assert a.events[3].excluded and "{broken" not in a.events[3].message
     assert a.events[4].time == ""
     assert analyze("0001-01-01T00:00:00+01:00 INFO hi").events[0].time == ""
 

@@ -1,6 +1,6 @@
 # HTTP API
 
-Run on a trusted loopback interface. All writes use same-origin browser requests or a local client. POST requests require `Content-Type: application/json`. The live machine-readable schema is at [openapi.json](http://127.0.0.1:8000/openapi.json).
+Run on a trusted loopback interface. All writes use same-origin browser requests or a local client. POST and PATCH requests require `Content-Type: application/json`. The live machine-readable schema is at [openapi.json](http://127.0.0.1:8000/openapi.json).
 
 ## Preview without saving or invoking a model
 
@@ -10,7 +10,7 @@ curl -fsS http://127.0.0.1:8000/api/preview \
   -d '{"logs":"INFO started\nERROR database unavailable password=example"}'
 ```
 
-The response is an array of `id`, `level`, `time`, `message` and `count` values. The same event fields go into the model prompt.
+The response is an array of `id`, `level`, `time`, `message` and `count` values. The same event fields go into the model prompt. Use `/api/preview?details=true` to receive an object with `sample` and `quality`. The provider receives only the sample. Input checks run on both preview and creation.
 
 ## Create a report
 
@@ -24,6 +24,7 @@ curl -fsS http://127.0.0.1:8000/api/reports \
 | --- | --- | --- |
 | logs | Nonempty string with at least one nonblank line | Required |
 | routes | One to three distinct entries from `mock`, `gateway`, `ollama`, `gemini`, `openai` | `["mock"]` |
+| strict_input | Reject any detected quality issue before rule evaluation or provider calls | `false` |
 | extended_evidence | Include up to 16 events with roles and links instead of the default 10 | `false` |
 | allow_hosted | Boolean granting hosted access for this investigation | `false` |
 | allow_fallback | Boolean enabling gateway substitution, requires gateway selection | `false` |
@@ -34,15 +35,26 @@ A 201 response includes the report `id`, relative page `url` and `report`. Inspe
 
 **201 means the report was saved.** Check each result's `error` before consuming its finding. A gateway result with `provider` equal to `mock` tests transport and schema only.
 
+### Input quality in v4.1
+
+In new reports, read `report.analysis.quality` for `status` (`clean` or `warning`), physical `lines`, `excluded` row count, `issue_count` and up to 50 `issues`. Each issue includes a physical `line` such as `L3`, a machine-readable `code` and a `message`. Excluded rows retain only a placeholder with `excluded=true` under `OTHER`. The event list and level counts include placeholders. `assessment.scanned`, pattern counts, incident analysis and sampled IDs exclude them. An event flagged with `invalid_time=true` cannot establish recovery. Older snapshots may have no quality data.
+
+Input errors return 422 with `detail` and, for errors raised by the log parser, `code` and optional `quality` with `status=rejected`. Examples include `no_events`, `invalid_encoding`, `too_large` and `strict_input`. Envelope validation is separate. Duplicate JSON properties are rejected. No rejected request creates a report.
+
 ## Other endpoints
 
 | Method | Path | Result |
 | --- | --- | --- |
 | GET | `/health` | Process and SQLite read check |
+| GET | `/api/history` | All local summaries, each with `id`, `title` and `created` in UTC |
+| PATCH | `/api/reports/{id}` | Send `{"title":"Orders outage"}` to rename the summary. Use 1–100 printable characters and avoid sensitive names |
+| POST | `/api/history/delete` | Send `{"ids":["0123456789abcdef0123456789abcdef"]}`. A successful deletion returns 204 |
 | GET | `/api/reports?offset=0` | Up to 20 recent summaries |
 | GET | `/api/reports/{id}` | Full saved report as JSON |
 | GET | `/reports/{id}` | HTML view |
 | DELETE | `/api/reports/{id}` | 204 after deleting the local record |
+
+Batch deletion accepts a nonempty list of distinct lowercase report IDs. It deletes only the submitted IDs. The server rolls back the full selection with 409 if any ID has disappeared. Reload history and review the new list. The same request envelope limit applies to large batches. Deletion is permanent in the application and leaves external exports untouched.
 
 Unknown reports return 404. Cross-origin writes return 403. An oversized request envelope returns 413, an unsupported media type 415 and invalid submissions 422. Log text is bounded to 256 KiB in UTF-8, 2,000 physical lines and 4,096 characters per line. The complete JSON envelope is limited to 525,312 bytes. Files selected in the UI are read locally as text and posted as JSON.
 
@@ -52,7 +64,7 @@ Continue to use `"routes":["mock"]` for the offline engine. The name is retained
 
 | Property | Meaning |
 | --- | --- |
-| `version` and `scanned` | Dictionary version and count of parsed nonblank events |
+| `version` and `scanned` | Dictionary version and count of usable events scanned |
 | `ranked` | Up to three signals, highest score first. Empty if the engine abstains |
 | `ranked[].rule`, `term`, `score`, `points` | Dictionary ID, matching phrase or suffix, ranking score and signed contributions |
 | `ranked[].evidence` and `recovery` | Full event IDs and an optional recovery event ID |

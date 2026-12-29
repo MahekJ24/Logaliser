@@ -1,17 +1,21 @@
+import json
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .analysis import MAX_BYTES, analyze
 from .findings import sample
 from .knowledge import KB
 from .providers import Investigation, Report, configured, investigate
-from .storage import ROOT, Store
+from .quality import INVALID_TEXT, InputError, invalid_constant, unique_fields
+from .storage import ROOT, StaleSelection, Store
 
 TEMPLATES = Jinja2Templates(directory=ROOT / "app/templates")
 DEMO = (ROOT / "examples/checkout.txt").read_text()
@@ -23,6 +27,39 @@ LABELS = {
     "gemini": "Gemini",
     "openai": "OpenAI",
 }
+
+
+class Selection(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    ids: list[Annotated[str, Field(pattern="^[a-f0-9]{32}$")]] = Field(min_length=1)
+
+    @field_validator("ids")
+    @classmethod
+    def unique(cls, ids):
+        if len(set(ids)) != len(ids):
+            raise ValueError("Duplicate IDs")
+        return ids
+
+
+class Rename(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    title: str = Field(min_length=1, max_length=100)
+
+    @field_validator("title")
+    @classmethod
+    def valid_title(cls, title):
+        if not title.strip() or INVALID_TEXT.search(title) or not title.isprintable():
+            raise ValueError("Invalid title")
+        return title.strip()
+
+
+def contract(model):
+    return {
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": model.model_json_schema()}},
+        }
+    }
 
 
 def create_app() -> FastAPI:
@@ -97,7 +134,6 @@ def create_app() -> FastAPI:
                 "key": key,
                 "demo": DEMO,
                 "recurring": RECURRING,
-                "recent": app.state.store.recent(),
                 "options": options,
                 "labels": LABELS,
                 "default": "gateway" if "gateway" in options else "mock",
@@ -118,7 +154,18 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "Report not found")
         return Response(status_code=204)
 
-    async def submission(request: Request) -> Investigation:
+    @app.exception_handler(InputError)
+    async def input_problem(request: Request, exc: InputError):
+        return JSONResponse(
+            {
+                "detail": str(exc),
+                "code": exc.code,
+                "quality": exc.quality.model_dump() if exc.quality else None,
+            },
+            status_code=422,
+        )
+
+    async def submission(request: Request, model=Investigation):
         if (
             request.headers.get("content-type", "").split(";")[0].strip()
             != "application/json"
@@ -127,39 +174,64 @@ def create_app() -> FastAPI:
         raw = bytearray()
         async for chunk in request.stream():
             if len(raw) + len(chunk) > 2 * MAX_BYTES + 1024:
-                raise HTTPException(413, "Reduce the log sample")
+                raise HTTPException(413, "Reduce the request to 525,312 bytes or less.")
             raw.extend(chunk)
         try:
-            return Investigation.model_validate_json(raw)
-        except ValueError:
+            data = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=unique_fields,
+                parse_constant=invalid_constant,
+            )
+            return model.model_validate(data)
+        except (ValueError, RecursionError):
             raise HTTPException(
-                422, "Check logs, route selection and hosted consent."
+                422,
+                "Check logs, route selection and hosted consent."
+                if model is Investigation
+                else "Check the report IDs or title.",
             ) from None
 
-    contract = {
-        "requestBody": {
-            "required": True,
-            "content": {
-                "application/json": {"schema": Investigation.model_json_schema()}
-            },
-        }
-    }
+    @app.get("/api/history")
+    def summaries():
+        return [dict(row) for row in app.state.store.recent(limit=None)]
 
-    @app.post("/api/preview", openapi_extra=contract)
-    async def preview(request: Request):
-        job = await submission(request)
+    @app.patch("/api/reports/{key}", openapi_extra=contract(Rename))
+    async def rename(key: str, request: Request):
+        change = await submission(request, Rename)
+        if not app.state.store.rename(key, change.title):
+            raise HTTPException(404, "Report not found")
+        return {"id": key, "title": change.title}
+
+    @app.post("/api/history/delete", status_code=204, openapi_extra=contract(Selection))
+    async def delete_selected(request: Request):
+        change = await submission(request, Selection)
         try:
-            return sample(analyze(job.logs, extended_evidence=job.extended_evidence))
-        except ValueError:
+            app.state.store.delete_selected(change.ids)
+        except StaleSelection:
             raise HTTPException(
-                422, "Check line count, size and private key blocks."
+                409, "History changed. Nothing was deleted. Review the updated list."
             ) from None
+        return Response(status_code=204)
 
-    @app.post("/api/reports", status_code=201, openapi_extra=contract)
+    @app.post("/api/preview", openapi_extra=contract(Investigation))
+    async def preview(request: Request, details: bool = False):
+        job = await submission(request)
+        analysis = analyze(
+            job.logs,
+            extended_evidence=job.extended_evidence,
+            strict_input=job.strict_input,
+        )
+        if details:
+            return {"quality": analysis.quality, "sample": sample(analysis)}
+        return sample(analysis)
+
+    @app.post("/api/reports", status_code=201, openapi_extra=contract(Investigation))
     async def create(request: Request):
         job = await submission(request)
         try:
             investigation = await investigate(job, options)
+        except InputError:
+            raise
         except ValueError:
             raise HTTPException(
                 422, "Check log limits, private key blocks and provider configuration."

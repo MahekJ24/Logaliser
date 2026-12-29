@@ -14,6 +14,27 @@ uv run --locked python -m evaluations.run
 
 The [50 synthetic fixtures](../evaluations/cases.json) cover database, network, capacity, authentication, application and unknown signals. They intentionally exercise the offline rules. They are small smoke cases with known keywords. They do not estimate real-world incident accuracy, severity calibration, semantic grounding or model performance.
 
+## Input handling and limits
+
+```sh
+uv run --locked python -m evaluations.robustness --strict --stress --output /tmp/logaliser-audit.json
+```
+
+The [audit](../evaluations/robustness.py) posts 75 synthetic requests through the HTTP API with a temporary SQLite database and an offline-only adapter. It records the expected action, response code, calls to the real scoring function, result state, HTTP failures, save outcome and issue details. It reloads each saved snapshot, requests its HTML page and blocks outbound HTTP. The CLI flag `--strict` makes a mismatch fail CI. It is separate from the application's `strict_input` option, exercised for every recoverable case in [the tests](../tests/test_quality_history.py).
+
+| Group | Cases | Expected handling | v4.0.0 matched | v4.1.0 matched |
+| --- | ---: | --- | ---: | ---: |
+| Valid controls | 15 | Accept | 15 | 15 |
+| Unusable files | 18 | Reject | 3 | 18 |
+| Recoverable defects | 26 | Warn and analyze usable evidence | 0 | 26 |
+| Boundary cases | 9 | Accept 5 and reject 4 | 9 | 9 |
+| HTTP envelope | 7 | Reject | 7 | 7 |
+| **Total** | **75** | | **34** | **75** |
+
+The baseline was commit `8ce7180`. A 201 without a structured quality issue counted as clean. The earlier version sometimes ignored a bad field silently. In the damaged JSON replay it counted one phantom server error. With an invalid clock on a later 200 it also reported recovery. Both outcomes have targeted regression checks.
+
+The optional `--stress` run sends 1,000 seeded preview requests with field changes and truncation. It checks for controlled responses, retained masking and empty history. These inputs have no per-case diagnostic labels. Neither suite measures production accuracy, concurrency or throughput.
+
 ## Offline engine v4 regressions
 
 [The v4 tests](../tests/test_v4.py) use the [recurring storage example](../examples/recurring-storage.txt) and focused counterexamples. They check action attribution, consequences across service and time boundaries, restoration outside the ranked results, recurrence, measurement segments and sample selection. A gateway payload check compares its user message with the extended preview and confirms local-only routing. It does not call a live provider.

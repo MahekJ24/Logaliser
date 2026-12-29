@@ -93,8 +93,12 @@ def nearby(events: list[Event], start: int, end: int) -> bool:
     if events[start].service != events[end].service or not 0 <= end - start <= 30:
         return False
     a, b = events[start].time, events[end].time
+    if events[start].invalid_time or events[end].invalid_time:
+        return False
     if not a or not b:
-        return True
+        return (
+            not (a or b) and int(events[end].id[1:]) - int(events[start].id[1:]) <= 30
+        )
     seconds = elapsed(a, b)
     return seconds is not None and seconds <= 300
 
