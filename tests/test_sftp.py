@@ -19,9 +19,12 @@ def server(tmp_path, path):
     userkey = paramiko.RSAKey.generate(2048)
     userkey.write_private_key_file(str(tmp_path / "reader"))
 
+    authenticated = threading.Event()
+
     class User(paramiko.ServerInterface):
         def check_auth_publickey(self, username, key):
             if username == "reader" and key == userkey:
+                authenticated.set()
                 return paramiko.AUTH_SUCCESSFUL
             return paramiko.AUTH_FAILED
 
@@ -60,14 +63,19 @@ def server(tmp_path, path):
                 with paramiko.Transport(sock) as transport:
                     transport.add_server_key(hostkey)
                     transport.set_subsystem_handler("sftp", paramiko.SFTPServer, Files)
-                    transport.start_server(server=User())
+                    try:
+                        transport.start_server(server=User())
+                    except (EOFError, ConnectionResetError):
+                        # Rejecting a mismatched host key can close the socket
+                        # before the listener returns from the handshake.
+                        continue
                     while transport.is_active() and not done.wait(0.02):
                         pass
 
         thread = threading.Thread(target=serve, daemon=True)
         thread.start()
         try:
-            yield port, hostkey
+            yield port, hostkey, authenticated
         finally:
             done.set()
             thread.join(timeout=3)
@@ -79,7 +87,7 @@ def test_read_only_sftp_with_pinning(tmp_path, monkeypatch):
     path = tmp_path / "application"
     path.write_text("ERROR disk full\n")
     known = tmp_path / "known"
-    with server(tmp_path, path) as (port, key):
+    with server(tmp_path, path) as (port, key, authenticated):
         source = Source(
             name="remote",
             kind="sftp",
@@ -101,8 +109,10 @@ def test_read_only_sftp_with_pinning(tmp_path, monkeypatch):
         blocked = poll(store, source)
         assert blocked.status == "blocked" and not blocked.offset and not store.recent()
         assert "SSH verification" in blocked.detail
+        assert not authenticated.is_set()
         pin(key)
         first = poll(store, source)
+        assert authenticated.is_set()
         assert first.status == "analyzed" and first.events == 1 and first.last_report
         assert store.read(first.last_report).results[0].finding.category == "capacity"
         path.write_text("ERROR disk full\nWARN DNS lookup failed\n")
