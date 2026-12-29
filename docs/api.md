@@ -47,6 +47,7 @@ Input errors return 422 with `detail` and, for errors raised by the log parser, 
 | --- | --- | --- |
 | GET | `/api/sources` | Last recorded status for each log source. This endpoint is read-only |
 | GET | `/health` | Process and SQLite read check |
+| GET | `/ready` | 200 with application version, offline engine version, SQLite schema and mode, or 503 if the required database schema is unavailable |
 | GET | `/api/history` | All local summaries, each with `id`, `title` and `created` in UTC |
 | PATCH | `/api/reports/{id}` | Send `{"title":"Orders outage"}` to rename the summary. Use 1–100 printable characters and avoid sensitive names |
 | POST | `/api/history/delete` | Send `{"ids":["0123456789abcdef0123456789abcdef"]}`. A successful deletion returns 204 |
@@ -83,7 +84,7 @@ For an evidence entry, open `/reports/{report}#{line}`. Linked failures also ref
 
 New snapshots include `analysis.events[].context` with report-local `trace`, `request`, `span` and `parent` labels, the recognized `dependency` name and an `invalid` flag. `analysis.assessment.flows` contains cross-service groups. Each group lists its label, services, line IDs, failed line IDs, observed duration and the longest supported path. `hops` holds source and target line IDs, a positive delay in seconds and a basis of `dependency`, `parent_span` or `both`. The evidence graph exposes these as `possible_propagation`. Extended model previews include only links between selected lines.
 
-A report from the collector has an `origin` object with public source name, inclusive `start_byte`, exclusive `end_byte` and a rotation indicator. Other reports default to null. `GET /api/sources` returns the source name, kind, last check in UTC, status, detail, byte offset, cumulative batches, scanned events, detected rotations and last report ID if available. A stopped collector leaves its last known state. Check the timestamp. No remote configuration endpoint exists.
+A report from the collector has an `origin` object with public source name, inclusive `start_byte`, exclusive `end_byte` and a rotation indicator. Other reports default to null. `GET /api/sources` returns the source name, kind, last check in UTC, status, detail, byte offset, cumulative batches, scanned events, detected rotations and last report ID if available. Continuous collectors also provide `interval_seconds` and `overdue`. A stopped collector leaves its last recorded status. Check `overdue` and the UTC timestamp. A one-shot or older checkpoint has no known schedule and returns null for both fields. [Readiness and worker checks](deployment.md#check-the-deployment) are independent. No remote configuration endpoint exists.
 
 ## V3 report additions
 

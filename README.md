@@ -4,7 +4,9 @@ Logaliser is a self-hosted workbench for investigating application failures. Pas
 
 **Offline investigation engine v6** checks input quality and scans every usable event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
 
-**New in V6** · The [incident monitor](docs/offline-engine.md#continuous-incidents) keeps an investigation open across collection windows. Follow a checkout failure across services, inspect the exact log lines and see a resolved incident reopen when it happens again.
+The [incident monitor](docs/offline-engine.md#continuous-incidents) keeps an investigation open across collection windows. Follow a checkout failure across services, inspect the exact log lines and see a resolved incident reopen when it happens again.
+
+**Version 6.1.0** adds deployment profiles, readiness checks and verified database snapshots. See the [release notes](CHANGELOG.md) and [deployment guide](docs/deployment.md) for upgrade and rollback instructions.
 
 ## Run the guided demo
 
@@ -20,11 +22,10 @@ This local process uses a temporary database, a synthetic log file and offline r
 
 ## Try it in two minutes
 
-Use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/). Run these commands from the checkout containing `pyproject.toml`.
+Use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/). Run this command from the checkout containing `pyproject.toml`.
 
 ```sh
-uv sync --locked
-uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+uv run --locked python -m app
 ```
 
 Open [localhost:8000](http://localhost:8000). The sample works offline after installation. No API key, external database or model download is required.
@@ -74,13 +75,15 @@ Logaliser excludes the truncated JSON at L2. It keeps the request at L3, flags t
 
 Open **History** to search by title or ID, sort, rename, download JSON or delete reports. Select individual rows across pages or use **Select all** for every report matching the current search. Changing the search clears your selection. Review the count before confirming permanent deletion. The sample stays separate from saved history. Renaming a history entry leaves its original analysis intact.
 
-### Docker demo
+### Run with Docker Compose
 
 ```sh
-docker compose up --build
+docker compose up --build --wait
 ```
 
-The included Compose service exposes the same loopback URL, uses a named SQLite volume and runs the offline route. `docker compose down` preserves history. The container does not receive the host's `.env`. Use the Python launch above for a gateway or Ollama running on the host.
+The default service runs on [localhost:8000](http://localhost:8000) with a named SQLite volume. `docker compose down` preserves history. For an isolated replay, run `docker compose --profile demo up --build --wait demo` and open [the demo monitor](http://127.0.0.1:8010/incidents).
+
+To collect local files automatically, follow the [monitor profile quickstart](docs/deployment.md#first-monitored-file). The containers do not receive the host's `.env`. Use Python for SFTP, a gateway or Ollama on the host.
 
 ## Connect a model
 

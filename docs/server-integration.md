@@ -14,19 +14,22 @@ Logaliser still runs as a single-user local application. A separate collector is
 
 ## First run on a laptop
 
+For a local file with Docker Compose, use the [monitor profile](deployment.md#first-monitored-file). The following steps run the two processes directly in Python.
+
 Use a source checkout with Python 3.12 or 3.13. Run both processes as the same local user in the same checkout. Keep the SQLite file on local disk. Back up an existing database with the app stopped before upgrading. Migration 002 adds a source checkpoint table and leaves saved reports intact.
 
 In the first terminal, start the app.
 
 ```sh
 uv sync --locked
-.venv/bin/python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+.venv/bin/python -m app
 ```
 
-In a second terminal, copy the sample and set the path automatically. Use a fresh demo directory so any previous source configuration stays intact.
+In a second terminal, create a temporary configuration. The command prints its path for the health check. Use a fresh demo directory so any previous source configuration stays intact.
 
 ```sh
 demo=$(mktemp -d)
+printf 'Config file: %s/sources.toml\n' "$demo"
 cp examples/linked-checkout.txt "$demo/checkout.log"
 cat > "$demo/sources.toml" <<EOF
 interval_seconds = 30
@@ -43,7 +46,7 @@ printf '%s\n' '10:01:00 ERROR service=orders connection refused' >> "$demo/check
 .venv/bin/python -m app.collect --config "$demo/sources.toml"
 ```
 
-Open **Sources → Refresh → Latest report**. The first run creates a report with eleven events. The next run adds a one-event report, then waits 30 seconds between polls. Both are in **History**. Stop the collector with Ctrl-C. Starting it with the same config resumes at its last committed byte. A status is a record of the last check, so always inspect its UTC timestamp.
+Open **Sources → Refresh → Latest report**. The first run creates a report with eleven events. The next run adds a one-event report, then waits 30 seconds between polls. Both are in **History**. Stop the collector with Ctrl-C. Starting it with the same config resumes at its last committed byte. For a continuous worker, run `.venv/bin/python -m app.collect --config /path/to/sources.toml --check` in another terminal. Substitute the printed configuration path. This checks stored poll times and status without reading more logs. [Check the deployment](deployment.md#check-the-deployment) explains overdue polls.
 
 ## A remote server over SFTP
 

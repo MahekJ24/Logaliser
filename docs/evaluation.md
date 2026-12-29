@@ -10,7 +10,7 @@ uv run --locked pytest -q --cov=app --cov-fail-under=85
 uv run --locked python -m evaluations.run
 ```
 
-[CI](../.github/workflows/ci.yml) runs these checks and boots the Compose service. An evaluation run fails if any response lacks a valid finding, if any checked evidence ID is absent from the sample or if exact category accuracy falls below 85%. A failing workflow reports a failed check. Repository maintainers control whether that check is required for merging.
+[CI](../.github/workflows/ci.yml) runs these checks and checks the standard and disposable Compose services, file collection, backup verification and restore. The [release tests](../tests/test_release.py) also cover overdue workers, partial schemas, write-ahead logs and refusal to overwrite existing files. An evaluation run fails if any response lacks a valid finding, if any checked evidence ID is absent from the sample or if exact category accuracy falls below 85%. A failing workflow reports a failed check. Repository maintainers control whether that check is required for merging.
 
 The [50 synthetic fixtures](../evaluations/cases.json) cover database, network, capacity, authentication, application and unknown signals. They intentionally exercise the offline rules. They are small smoke cases with known keywords. They do not estimate real-world incident accuracy, severity calibration, semantic grounding or model performance.
 
