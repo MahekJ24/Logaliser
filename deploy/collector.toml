@@ -1,0 +1,9 @@
+# Used by the optional Compose monitor profile. This path is inside the container.
+interval_seconds = 10
+
+[[sources]]
+name = "local-inbox"
+kind = "file"
+path = "/logs/application.log"
+start_at = "beginning"
+save = "issues"

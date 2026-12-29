@@ -256,7 +256,17 @@ async function loadSources() {
       }
       add("b", source.name + " · " + source.kind.toUpperCase());
       add("small", source.status + " · " + source.checked).className =
-        source.status === "blocked" ? "ERROR" : "";
+        source.status === "blocked" || source.overdue ? "ERROR" : "";
+      if (source.overdue)
+        add(
+          "p",
+          "Poll overdue. Check the worker and its clock. The last result may be stale.",
+        ).className = "ERROR";
+      else if (source.interval_seconds)
+        add(
+          "p",
+          "Scheduled every " + source.interval_seconds + " s",
+        ).className = "summary";
       add("p", source.detail);
       add(
         "p",

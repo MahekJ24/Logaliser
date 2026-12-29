@@ -3,11 +3,12 @@
 import argparse
 import hashlib
 import os
+import sqlite3
 import stat
 import time
 import tomllib
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import BinaryIO, Literal
 
@@ -15,11 +16,12 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .analysis import MAX_BYTES, MAX_LINES, analyze
+from .dbcheck import read_only
 from .findings import baseline
 from .providers import Origin, Report, Result
 from .quality import InputError
-from .sources import Cursor, StaleCursor, checkpoint, commit_poll
-from .storage import ROOT, Store
+from .sources import Cursor, SourceSummary, StaleCursor, checkpoint, commit_poll
+from .storage import ROOT, Store, database_path
 
 
 class Source(BaseModel):
@@ -211,10 +213,11 @@ def read_batch(stream, size, cursor, source):
     )
 
 
-def poll(store: Store, source: Source):
+def poll(store: Store, source: Source, *, interval_seconds: int | None = None):
     current = checkpoint(store, source.name)
     if current is None:
         current = Cursor(name=source.name, kind=source.kind, identity=source.identity)
+    current.interval_seconds = interval_seconds
     if source.identity != current.identity:
         current.status = "blocked"
         current.detail = "Source location changed. Use a new source name or restore its original location."
@@ -237,10 +240,40 @@ def poll(store: Store, source: Source):
     return commit_poll(store, cursor, report, issues_only=source.save == "issues")
 
 
+def healthy(config: Settings) -> bool:
+    """Inspect stored heartbeats only. Never open a log file or contact a server."""
+    try:
+        with closing(read_only(database_path())) as db:
+            for source in config.sources:
+                row = db.execute(
+                    "SELECT state FROM source_state WHERE name=?", (source.name,)
+                ).fetchone()
+                if not row:
+                    return False
+                cursor = Cursor.model_validate_json(row[0])
+                status = SourceSummary.model_validate(cursor.model_dump())
+                if (
+                    cursor.identity != source.identity
+                    or status.interval_seconds != config.interval_seconds
+                    or status.overdue is not False
+                    or status.status not in ("waiting", "analyzed")
+                ):
+                    return False
+    except (OSError, sqlite3.Error, ValueError):
+        return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--check",
+        action="store_true",
+        help="Check continuous collector heartbeats without polling.",
+    )
+    modes.add_argument(
         "--once", action="store_true", help="Poll each configured source once and exit."
     )
     args = parser.parse_args()
@@ -253,13 +286,25 @@ def main():
         parser.error(
             "Cannot load sources. Check the TOML, distinct names, absolute paths and connection settings."
         )
+    if args.check:
+        if healthy(config):
+            print("All configured sources have recent successful checks.")
+            return 0
+        print(
+            "A collector check is overdue, blocked, missing or incompatible. Review Sources."
+        )
+        return 1
     store = Store()
     try:
         while True:
             failed = False
             for source in config.sources:
                 try:
-                    state = poll(store, source)
+                    state = poll(
+                        store,
+                        source,
+                        interval_seconds=None if args.once else config.interval_seconds,
+                    )
                     print(state.name, state.status, state.detail, flush=True)
                     failed |= state.status == "blocked"
                 except StaleCursor:

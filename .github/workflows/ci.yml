@@ -27,10 +27,40 @@ jobs:
         run: uv run --locked python -m evaluations.robustness --strict
       - name: Verify the optional SFTP transport on loopback
         run: uv run --locked --extra sftp pytest -q tests/test_sftp.py
-      - name: Container smoke test
+      - name: Verify the standard container and disposable demo
         run: |
-          docker compose up --build --wait --wait-timeout 90
+          docker compose --profile demo up --build --wait --wait-timeout 120
           curl -fsS http://127.0.0.1:8000/health
           curl -fsS http://127.0.0.1:8000/ > /dev/null
+          python - <<'PYTHON'
+          import json, tomllib, urllib.request
+          version = tomllib.load(open('pyproject.toml', 'rb'))['project']['version']
+          for port, mode in [(8000, "standalone"), (8010, "demo")]:
+              url = f"http://127.0.0.1:{port}"
+              ready = json.load(urllib.request.urlopen(url + "/ready",timeout=5))
+              assert ready["version"] == version and ready["mode"] == mode
+              monitor = json.load(urllib.request.urlopen(url + "/api/incidents",timeout=5))
+              if mode == "demo":
+                  assert monitor["demo"]["step"] == 1 and monitor["items"][0]["rule"] == "storage"
+              else:
+                  assert monitor == {"items": [], "demo": None}
+          PYTHON
+      - name: Collect a file into the shared volume and verify a snapshot
+        run: |
+          mkdir inbox
+          echo "2026-01-02T10:02:03Z ERROR service=ledger no space left on device" > inbox/application.log
+          docker compose --profile monitor up --build --wait --wait-timeout 120
+          docker compose exec -T collector .venv/bin/python -m app.collect --config /config/collector.toml --check
+          python - <<'PYTHON'
+          import json, urllib.request
+          url = "http://127.0.0.1:8000/api/incidents"
+          case, = json.load(urllib.request.urlopen(url, timeout=5))["items"]
+          assert case["source"] == "local-inbox" and case["rule"] == "storage"
+          PYTHON
+          docker compose exec -T logaliser .venv/bin/python -m app.maintenance backup data/test-backup.db
+          docker compose exec -T logaliser .venv/bin/python -m app.maintenance verify data/test-backup.db
+          docker compose exec -T logaliser .venv/bin/python -m app.maintenance restore data/test-backup.db data/restored.db
+      - if: failure()
+        run: docker compose --profile demo --profile monitor logs --tail 60
       - if: always()
-        run: docker compose down
+        run: docker compose --profile demo --profile monitor down

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from contextlib import ExitStack, asynccontextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,15 +11,17 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import monitor
+from . import __version__, monitor
 from .analysis import MAX_BYTES, analyze
+from .dbcheck import SCHEMA, check_schema
 from .findings import sample
 from .knowledge import KB
 from .providers import Adapter, Investigation, Report, configured, investigate
 from .quality import INVALID_TEXT, InputError, invalid_constant, unique_fields
-from .sources import SourceStatus
+from .sources import SourceSummary
 from .sources import summaries as source_summaries
 from .storage import ROOT, StaleSelection, Store
 from .tracing import flow_message
@@ -97,7 +100,7 @@ def create_app(*, demo: bool = False) -> FastAPI:
 
     app = FastAPI(
         title="Logaliser",
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,
@@ -136,6 +139,21 @@ def create_app(*, demo: bool = False) -> FastAPI:
     def health():
         app.state.store.recent()
         return {"status": "ok"}
+
+    @app.get("/ready")
+    def ready():
+        try:
+            with app.state.store.engine.connect() as conn:
+                check_schema(conn.connection.driver_connection)
+        except (sqlite3.Error, SQLAlchemyError):
+            return JSONResponse({"status": "unavailable"}, status_code=503)
+        return {
+            "status": "ready",
+            "version": __version__,
+            "engine_version": KB.version,
+            "schema": SCHEMA,
+            "mode": "demo" if demo else "standalone",
+        }
 
     @app.get("/", response_class=HTMLResponse)
     @app.get("/reports/{key}", response_class=HTMLResponse)
@@ -194,7 +212,7 @@ def create_app(*, demo: bool = False) -> FastAPI:
             return app.state.replay.summary()
 
     @app.get("/api/sources")
-    def sources() -> list[SourceStatus]:
+    def sources() -> list[SourceSummary]:
         return source_summaries(app.state.store)
 
     @app.get("/api/reports")

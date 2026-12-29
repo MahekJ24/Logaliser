@@ -1,14 +1,59 @@
+x-web: &web
+  build: .
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 5s
+
 services:
   logaliser:
-    build: .
+    <<: *web
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
       - reports:/opt/logaliser/data
+
+  demo:
+    <<: *web
+    profiles: [demo]
+    command: [".venv/bin/uvicorn", "app.demo:create_demo", "--factory", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--no-proxy-headers"]
+    ports:
+      - "127.0.0.1:8010:8000"
+
+  collector:
+    <<: *web
+    profiles: [monitor]
+    network_mode: none
+    depends_on:
+      logaliser:
+        condition: service_healthy
+    command: [".venv/bin/python", "-m", "app.collect", "--config", "/config/collector.toml"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      test: ["CMD", ".venv/bin/python", "-m", "app.collect", "--config", "/config/collector.toml", "--check"]
+      interval: 15s
+      timeout: 8s
+      retries: 2
+      start_period: 10s
+    volumes:
+      - reports:/opt/logaliser/data
+      - type: bind
+        source: ./inbox
+        target: /logs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./deploy/collector.toml
+        target: /config/collector.toml
+        read_only: true
+        bind:
+          create_host_path: false
 volumes:
   reports:

@@ -1,6 +1,6 @@
 [project]
 name = "logaliser"
-version = "0.1.0"
+version = "6.1.0"
 description = "A local incident investigation workbench with evidence-linked AI findings"
 requires-python = ">=3.12,<3.14"
 dependencies = [
