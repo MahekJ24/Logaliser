@@ -13,3 +13,4 @@ data/
 htmlcov/
 *.log
 .DS_Store
+sources.toml

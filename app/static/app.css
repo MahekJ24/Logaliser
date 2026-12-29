@@ -1050,3 +1050,123 @@ code {
   font-size: inherit;
   letter-spacing: normal;
 }
+.journeys {
+  padding: 22px 26px;
+}
+.journeys .line {
+  flex-wrap: wrap;
+}
+.flow {
+  overflow-wrap: anywhere;
+}
+.flow-path {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 15px 0;
+}
+.flow-path a {
+  flex: 1;
+  min-width: 180px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f4faf7;
+  font-size: 17px;
+}
+.flow-path a:first-child {
+  background: #fff6eb;
+  border-color: #f3dbb6;
+}
+.flow-path span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 6px;
+}
+.flow-path code {
+  font-size: 12px;
+}
+.flow-reasons {
+  margin: 16px 0;
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+  font-size: 14px;
+}
+.flow-reasons div {
+  padding-top: 8px;
+}
+.trace-label {
+  background: #e9eeff;
+  color: #344b87;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+#flowChoice {
+  max-width: 100%;
+}
+.source-header,
+.source-row,
+#setupSource {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.source-row {
+  overflow-wrap: anywhere;
+}
+.source-row small {
+  margin-top: 4px;
+}
+.source-row .summary {
+  margin: 6px 0;
+}
+#setupSource p {
+  margin: 12px 0;
+  font-size: 14px;
+}
+#setupSource pre {
+  min-height: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#sourceRows {
+  font-size: 14px;
+  padding-block: 8px;
+}
+@media (max-width: 570px) {
+  .nav .brand {
+    flex-basis: 100%;
+    justify-content: center;
+    margin: 0 auto 4px;
+  }
+  .nav {
+    justify-content: space-between;
+  }
+  .nav button {
+    font-size: 12px;
+    gap: 4px;
+    padding: 8px;
+  }
+  .journeys {
+    padding: 14px;
+  }
+  .flow-path {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .flow-path a {
+    width: 100%;
+    min-width: 0;
+  }
+  .flow-path > span {
+    transform: rotate(90deg);
+    margin: 0;
+  }
+  .filters {
+    flex-wrap: wrap;
+  }
+}

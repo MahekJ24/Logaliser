@@ -1,0 +1,11 @@
+2026-12-02T10:00:00.000Z INFO service=edge trace_id=checkout-42 span_id=edge-req received checkout
+2026-12-02T10:00:00.021Z INFO service=orders trace_id=checkout-42 span_id=order-req parent_span_id=edge-req validating cart
+2026-12-02T10:00:00.043Z ERROR service=mailer trace_id=notification-83 DNS lookup failed
+2026-12-02T10:00:00.090Z WARN service=ledger trace_id=checkout-42 disk=99% threshold=90%
+2026-12-02T10:00:00.121Z ERROR service=ledger trace_id=checkout-42 span_id=write-req parent_span_id=order-req PostgreSQL could not extend file, no space left on device
+2026-12-02T10:00:00.130Z INFO service=edge trace_id=checkout-77 GET /health 200 in 4ms
+2026-12-02T10:00:00.162Z ERROR service=orders trace_id=checkout-42 span_id=order-req parent_span_id=edge-req dependency=ledger database write failed
+2026-12-02T10:00:00.190Z ERROR service=edge trace_id=checkout-42 span_id=edge-req upstream=orders POST /checkout 503 in 190ms
+2026-12-02T10:00:00.240Z INFO service=mailer trace_id=notification-83 DNS resolution restored
+2026-12-02T10:00:10.000Z INFO service=edge request_id=second-303 GET /catalog 200 in 5ms
+2026-12-02T10:00:10.020Z INFO service=catalog request_id=second-303 refreshed item list

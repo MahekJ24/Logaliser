@@ -25,6 +25,8 @@ jobs:
           uv run --locked python -m evaluations.compare --cases evaluations/extra.json --strict
       - name: Check malformed input, usable evidence and boundary cases
         run: uv run --locked python -m evaluations.robustness --strict
+      - name: Verify the optional SFTP transport on loopback
+        run: uv run --locked --extra sftp pytest -q tests/test_sftp.py
       - name: Container smoke test
         run: |
           docker compose up --build --wait --wait-timeout 90

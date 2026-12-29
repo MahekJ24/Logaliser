@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from datetime import UTC, datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr
 
 from .correlation import explain, select_evidence
 from .engine import Assessment, assess
@@ -22,6 +22,7 @@ from .quality import (
     unique_fields,
 )
 from .telemetry import JSON_METRICS, OPERATION, SERVICE, RequestLog, readings, tag
+from .tracing import Aliases, Context
 
 MAX_BYTES = 256 * 1024
 MAX_LINES = 2000
@@ -82,6 +83,7 @@ class Event(BaseModel):
     masked: bool
     excluded: bool = False
     invalid_time: bool = False
+    context: Context = Context()
     critical: bool = False
     service: str = ""
     operation: str = ""
@@ -90,6 +92,7 @@ class Event(BaseModel):
 
 
 class Analysis(BaseModel):
+    _mask_next: bool = PrivateAttr(default=False)
     events: list[Event]
     levels: dict[str, int]
     patterns: int
@@ -217,9 +220,11 @@ ACTIVITY = re.compile(
 )
 
 
-def parse_event(line, line_id, quality, events, pools):
+def parse_event(line, line_id, quality, events, pools, aliases):
     stamp, level, msg, item, source, bad_stamp = fields(line.strip(), quality, line_id)
-    cleaned = redact(msg)
+    cleaned, context = aliases.extract(redact(msg), item, quality, line_id)
+    if redact(context.dependency) != context.dependency:
+        context.dependency = ""
     trace = (
         level == "OTHER"
         and msg.startswith("Traceback (most recent call last)")
@@ -302,6 +307,7 @@ def parse_event(line, line_id, quality, events, pools):
         id=line_id,
         time=stamp,
         invalid_time=bad_stamp,
+        context=context,
         level=level,
         message=cleaned,
         masked=msg != cleaned,
@@ -315,10 +321,10 @@ def parse_event(line, line_id, quality, events, pools):
     return event, any(not msg[m.end() :].strip(" \t\"'") for m in SECRET.finditer(msg))
 
 
-def parse_events(lines, quality):
+def parse_events(lines, quality, continuation=False):
     events = []
     pools = {}
-    continuation = False
+    aliases = Aliases()
     for i, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -335,7 +341,9 @@ def parse_events(lines, quality):
                     pattern="OTHER [redacted]",
                 )
             else:
-                event, continuation = parse_event(line, line_id, quality, events, pools)
+                event, continuation = parse_event(
+                    line, line_id, quality, events, pools, aliases
+                )
         except BadRecord as exc:
             quality.flag(line_id, exc.code, str(exc))
             quality.excluded += 1
@@ -349,11 +357,15 @@ def parse_events(lines, quality):
                 excluded=True,
             )
         events.append(event)
-    return events
+    return events, continuation
 
 
 def analyze(
-    logs: str, *, extended_evidence: bool = False, strict_input: bool = False
+    logs: str,
+    *,
+    extended_evidence: bool = False,
+    strict_input: bool = False,
+    mask_first: bool = False,
 ) -> Analysis:
     if INVALID_TEXT.search(logs):
         raise InputError(
@@ -371,7 +383,7 @@ def analyze(
     if "PRIVATE KEY-----" in logs:
         raise InputError("private_key", "Remove private key blocks before analysis.")
     quality = Quality(lines=len(lines))
-    events = parse_events(lines, quality)
+    events, continuation = parse_events(lines, quality, mask_first)
     eligible = [e for e in events if not e.excluded]
     if not eligible:
         raise InputError(
@@ -393,7 +405,7 @@ def analyze(
     insights = investigate_events(eligible, assessment)
     explain(eligible, assessment, insights)
     evidence = select_evidence(eligible, assessment, insights, extended_evidence)
-    return Analysis(
+    analysis = Analysis(
         quality=quality,
         events=events,
         levels=dict(Counter(e.level for e in events)),
@@ -403,3 +415,5 @@ def analyze(
         assessment=assessment,
         insights=insights,
     )
+    analysis._mask_next = continuation
+    return analysis

@@ -13,6 +13,7 @@ from .actions import FAILED_ACTION
 from .incident import DEPLOY
 from .knowledge import KB, Category, Severity
 from .telemetry import elapsed
+from .tracing import Flow, compatible
 
 if TYPE_CHECKING:
     from .analysis import Event
@@ -71,6 +72,7 @@ class Assessment(BaseModel):
     episodes: list[SignalEpisode] = []
     sample_reasons: dict[str, str] = {}
     links: list[Link] = []
+    flows: list[Flow] = []
     extended_evidence: bool = False
 
 
@@ -177,7 +179,12 @@ def link_context(events: list[Event], group: Cluster, votes: Counter[int]) -> No
             if e.level == "INFO":
                 if not index < i < next_hit or group.recovery is not None:
                     continue
-                retry = i == index + 1 and votes[index] == 1 and RETRY.search(e.message)
+                retry = (
+                    i == index + 1
+                    and votes[index] == 1
+                    and compatible(event, e)
+                    and RETRY.search(e.message)
+                )
                 if (
                     (retry or rule.matchers["recovery"].search(e.message))
                     and not (

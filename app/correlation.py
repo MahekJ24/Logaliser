@@ -10,6 +10,7 @@ from .actions import correlate
 from .engine import NEGATIVE, Assessment, Link, Milestone, nearby
 from .incident import Insights
 from .knowledge import KB
+from .tracing import compatible, journeys
 
 if TYPE_CHECKING:
     from .analysis import Event
@@ -77,8 +78,10 @@ def connections(
         ):
             for rule, source in active[svc].items():
                 spec = KB.rules[rule]
-                if nearby(events, source, i) and spec.matchers["consequences"].search(
-                    event.message
+                if (
+                    compatible(events[source], event)
+                    and nearby(events, source, i)
+                    and spec.matchers["consequences"].search(event.message)
                 ):
                     add(
                         events[source].id,
@@ -90,7 +93,11 @@ def connections(
             prior[svc] = i
         elif event.http and event.http.status >= 500:
             src = prior.get(svc)
-            if src is not None and nearby(events, src, i):
+            if (
+                src is not None
+                and compatible(events[src], event)
+                and nearby(events, src, i)
+            ):
                 add(
                     events[src].id,
                     event.id,
@@ -132,10 +139,25 @@ def connections(
                     "http_relapse",
                     "A new 5xx followed a matching 2xx.",
                 )
+    for flow in assessment.flows:
+        for hop in flow.hops:
+            basis = {
+                "dependency": "The caller names the failing dependency",
+                "parent_span": "The failed child span identifies its parent",
+                "both": "The named dependency and parent span agree",
+            }[hop.basis]
+            add(
+                hop.source,
+                hop.target,
+                "possible_propagation",
+                f"{basis}. The second failure followed {hop.seconds:g} s later in {flow.label}.",
+                "moderate" if flow.label.startswith("T") else "limited",
+            )
     return sorted(edges, key=lambda edge: positions[edge.target])
 
 
 def explain(events: list[Event], a: Assessment, info: Insights):
+    a.flows = journeys(events)
     a.links = connections(events, a, info)
     if not a.ranked:
         return
@@ -153,6 +175,13 @@ def explain(events: list[Event], a: Assessment, info: Insights):
         r for r in info.impact.endpoints if r.service == lead.service and r.episodes
     ]
     notes = [lead.observation]
+    hits = {line for ep in episodes for line in ep.hits}
+    for flow in a.flows:
+        if flow.path and flow.path[0] in hits:
+            notes.append(
+                f"Linked failures across {len({by_id[line].service for line in flow.path})} services suggest possible propagation. Verify the dependency calls in the trace."
+            )
+            break
     if series:
         first = series.points[0]
         peak = series.peak
@@ -267,6 +296,18 @@ def select_evidence(
 
     if lead:
         take("Primary diagnosis", *lead.evidence)
+    if a.flows:
+        top_flow = a.flows[0]
+        if top_flow.path:
+            take("Possible failure origin", top_flow.path[0])
+            take("Linked failure", top_flow.path[-1], *top_flow.path[1:5])
+        elif top_flow.failures:
+            take(
+                "Shared request",
+                top_flow.failures[0],
+                top_flow.events[0],
+                top_flow.events[-1],
+            )
     rows = sorted(
         (r for r in info.impact.endpoints if r.episodes),
         key=lambda r: (r.service != main, -len(r.episodes), -r.failures),

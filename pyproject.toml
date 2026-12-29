@@ -14,6 +14,11 @@ dependencies = [
   "uvicorn>=0.35,<1",
 ]
 
+[project.optional-dependencies]
+sftp = [
+    "paramiko>=4,<6",
+]
+
 [dependency-groups]
 dev = ["pytest>=8,<10", "pytest-cov>=6,<8", "ruff>=0.12,<1"]
 

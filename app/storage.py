@@ -7,7 +7,16 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import JSON, Column, MetaData, String, Table, create_engine, select
+from sqlalchemy import (
+    JSON,
+    Column,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    select,
+)
 from sqlalchemy.engine import URL
 
 from .providers import Report
@@ -21,6 +30,15 @@ reports = Table(
     Column("created", String, nullable=False),
     Column("title", String, nullable=False),
     Column("snapshot", JSON, nullable=False),
+)
+
+
+source_state = Table(
+    "source_state",
+    metadata,
+    Column("name", String, primary_key=True),
+    Column("version", Integer, nullable=False),
+    Column("state", JSON, nullable=False),
 )
 
 
@@ -44,6 +62,11 @@ class Store:
             command.upgrade(config, "head")
 
     def save(self, report: Report) -> str:
+        with self.engine.begin() as conn:
+            return self.insert_report(conn, report)
+
+    @staticmethod
+    def insert_report(conn, report: Report) -> str:
         key = uuid4().hex
         category = next(
             (
@@ -54,15 +77,17 @@ class Store:
             "Unclassified",
         )
         count = sum(not e.excluded for e in report.analysis.events)
-        with self.engine.begin() as conn:
-            conn.execute(
-                reports.insert().values(
-                    id=key,
-                    created=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
-                    title=f"{category.title()} · {count} {'event' if count == 1 else 'events'}",
-                    snapshot=report.model_dump(),
-                )
+        title = f"{category.title()} · {count} {'event' if count == 1 else 'events'}"
+        if report.origin:
+            title = f"{report.origin.name} · {title}"
+        conn.execute(
+            reports.insert().values(
+                id=key,
+                created=datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+                title=title,
+                snapshot=report.model_dump(),
             )
+        )
         return key
 
     def recent(self, offset: int = 0, limit: int | None = 20):

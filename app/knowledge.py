@@ -119,7 +119,7 @@ class Rule(BaseModel):
 
 class Dictionary(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    version: str = Field(pattern=r"^4\.\d+\.\d+$")
+    version: str = Field(pattern=r"^5\.\d+\.\d+$")
     rules: dict[str, Rule] = Field(min_length=1)
 
     @model_validator(mode="after")

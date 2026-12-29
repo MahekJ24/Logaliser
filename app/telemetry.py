@@ -18,7 +18,9 @@ HTTP = re.compile(
     rf'\b({METHODS})\s+(/[^\s?"#]*)(?:[?#][^\s"]*)?(?:\s+HTTP/\d(?:\.\d)?)?["\x27]?\s+([1-5]\d\d)\b',
     re.I,
 )
-SERVICE = re.compile(r"\b(?:service|svc|service\.name)[=:]\s*([\w.-]{1,80})\b", re.I)
+SERVICE = re.compile(
+    r"(?<![\w.])(?:service|svc|service\.name)[=:]\s*([\w.-]{1,80})\b", re.I
+)
 OPERATION = re.compile(r"\b(?:operation|job)[=:]\s*([\w.-]{1,80})\b", re.I)
 NUMBER = r"\d{1,10}(?:\.\d{1,6})?"
 JOIN = r"(?:\s*(?:=|:)\s*|\s+(?:at\s+|reached\s+|is\s+)?)"

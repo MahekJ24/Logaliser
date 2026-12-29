@@ -35,6 +35,16 @@ The baseline was commit `8ce7180`. A 201 without a structured quality issue coun
 
 The optional `--stress` run sends 1,000 seeded preview requests with field changes and truncation. It checks for controlled responses, retained masking and empty history. These inputs have no per-case diagnostic labels. Neither suite measures production accuracy, concurrency or throughput.
 
+## V5 correlation and collection
+
+[Tracing tests](../tests/test_tracing.py) cover mixed ID formats, W3C headers, ambiguous parents, unrelated failures, incompatible times, aliases in prompts, successful retries and a 2,000-event path. [Collector tests](../tests/test_collect.py) cover restarts, truncation, partial records, split credentials, blocked files, read interruptions, stale writers, quiet batches and deleted history.
+
+```sh
+uv run --locked --extra sftp pytest -q --cov=app --cov-fail-under=85
+```
+
+The [SFTP integration test](../tests/test_sftp.py) creates a temporary loopback server with ephemeral keys. It first requires rejection of an incorrect host key, then checks two reads and an idle poll. It skips when the extra is absent. CI runs it explicitly with the extra installed. A real hosting account may impose additional authentication and file permissions.
+
 ## Offline engine v4 regressions
 
 [The v4 tests](../tests/test_v4.py) use the [recurring storage example](../examples/recurring-storage.txt) and focused counterexamples. They check action attribution, consequences across service and time boundaries, restoration outside the ranked results, recurrence, measurement segments and sample selection. A gateway payload check compares its user message with the extended preview and confirms local-only routing. It does not call a live provider.

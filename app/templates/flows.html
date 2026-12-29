@@ -1,0 +1,46 @@
+<section class="section">
+  <h2>Cross-service requests</h2>
+  <span>{{assessment.flows|length}} linked {{'group' if assessment.flows|length==1 else 'groups'}}</span>
+</section>
+<section class="card journeys">
+  <div class="line">
+    <select id="flowChoice" aria-label="Choose a linked request">
+    {% for flow in assessment.flows %}
+      <option value="{{flow.label}}">{{'Trace' if flow.label.startswith('T') else 'Request'}} {{flow.label}} · {{ flow.services|length }} services · {{flow.failures|length}} failed events</option>
+    {% endfor %}
+    </select>
+    <button class="plain" id="inspectFlow">Show in event log ↓</button>
+  </div>
+  {% for flow in assessment.flows %}
+  <div class="flow" data-flow="{{flow.label}}" {% if not loop.first %}hidden{% endif %}>
+    {% if flow.path %}
+    <h3>Possible failure path</h3>
+    <div class="flow-path">
+      {% for line in flow.path %}
+      {% set e=by_id[line] %}
+      {% if not loop.first %}<span aria-hidden="true">→</span>{% endif %}
+      <a href="#{{line}}"><small>{{'First linked failure' if loop.first else 'Later failure'}}</small>{{e.service}} <code>{{line}} ↘</code>
+        <span>{{e.http.route ~ ' · ' ~ e.http.status if e.http else e.message|flow_message|truncate(105,True)}}</span>
+      </a>
+      {% endfor %}
+    </div>
+    <p class="summary">Arrows follow the reported failures. The first linked service is a starting point for verification. Other causes may be missing from this log.</p>
+    <details class="flow-reasons">
+      <summary>Why these links? · {{flow.hops|length}}</summary>
+      {% for hop in flow.hops %}
+      <div><a href="#{{hop.source}}">{{hop.source}}</a> → <a href="#{{hop.target}}">{{hop.target}}</a> · {{'%g'|format(hop.seconds)}} s later ·
+      {{ {'both':'Named dependency and parent span agree','parent_span':'Child failure preceded its parent span failure','dependency':'Caller named the earlier failing service'}[hop.basis] }}</div>
+      {% endfor %}
+    </details>
+    {% else %}
+    <h3>Shared request context</h3>
+    <p>{{flow.services|join(' · ')}}</p>
+    <p class="summary">The ID links these events. There is insufficient evidence to infer a direction of failure.</p>
+    {% endif %}
+    <div class="citations">{{flow.label}} · {{flow.events|length}} events{% if flow.duration_s is not none %} · {{'%g'|format(flow.duration_s)}} s observed{% endif %}
+    {% for line in flow.events[:10] %}<a href="#{{line}}">{{line}} ↘</a>{% endfor %}
+    {% if flow.events|length>10 %} +{{flow.events|length-10}} more{% endif %}</div>
+  </div>
+  {% endfor %}
+  <p class="summary">IDs are replaced with local labels for this report. A matching ID alone does not establish causation.</p>
+</section>

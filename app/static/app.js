@@ -16,12 +16,14 @@ const {
   [...document.querySelectorAll("[id]")].map((el) => [el.id, el]),
 );
 
+const flowFilter = byId("flowFilter");
 function filter() {
   let count = 0;
   for (const row of rows) {
     row.hidden =
       (level.value && row.dataset.level !== level.value) ||
       (sampled.checked && row.dataset.sampled !== "1") ||
+      (flowFilter?.value && row.dataset.flow !== flowFilter.value) ||
       !row.textContent.toLowerCase().includes(search.value.toLowerCase());
     if (!row.hidden) count++;
   }
@@ -33,6 +35,7 @@ for (const link of document.querySelectorAll('main a[href^="#L"]')) {
   link.onclick = () => {
     level.value = search.value = "";
     sampled.checked = false;
+    if (flowFilter) flowFilter.value = "";
     filter();
     byId(link.hash.slice(1)).scrollIntoView({ block: "center" });
   };
@@ -205,3 +208,76 @@ job.onsubmit = (event) => {
   event.preventDefault();
   submit(false);
 };
+
+byId("linked").onclick = () => {
+  logs.value = byId("linkedData").content.textContent;
+  resetConsent();
+};
+if (flowFilter) {
+  const choice = byId("flowChoice");
+  const flows = [...document.querySelectorAll(".flow")];
+  flowFilter.onchange = filter;
+  choice.onchange = () => {
+    for (const el of flows) el.hidden = el.dataset.flow !== choice.value;
+  };
+  byId("inspectFlow").onclick = () => {
+    flowFilter.value = choice.value;
+    level.value = search.value = "";
+    sampled.checked = false;
+    filter();
+    byId("events").scrollIntoView();
+    flowFilter.focus({ preventScroll: true });
+  };
+}
+
+async function loadSources() {
+  const area = byId("sourceRows");
+  const reload = byId("refreshSources");
+  if (reload.disabled) return;
+  reload.disabled = true;
+  area.textContent = "Checking sources…";
+  try {
+    const result = await fetch("/api/sources");
+    if (!result.ok) throw Error();
+    const sources = await result.json();
+    area.textContent = sources.length
+      ? ""
+      : "No sources have checked in. Manual investigations work without a collector.";
+    byId("setupSource").open = !sources.length;
+    for (const source of sources) {
+      const card = document.createElement("section");
+      card.className = "source-row";
+      area.append(card);
+      function add(tag, text) {
+        const node = document.createElement(tag);
+        node.textContent = text;
+        card.append(node);
+        return node;
+      }
+      add("b", source.name + " · " + source.kind.toUpperCase());
+      add("small", source.status + " · " + source.checked).className =
+        source.status === "blocked" ? "ERROR" : "";
+      add("p", source.detail);
+      add(
+        "p",
+        source.events +
+          " events · " +
+          source.batches +
+          " batches · " +
+          source.rotations +
+          " file changes",
+      ).className = "summary";
+      if (source.last_report)
+        add("a", "Latest report ↗").href = "/reports/" + source.last_report;
+    }
+  } catch {
+    area.textContent = "Could not load sources. Try refreshing.";
+  } finally {
+    reload.disabled = false;
+  }
+}
+byId("sources").onclick = () => {
+  byId("sourceList").showModal();
+  loadSources();
+};
+byId("refreshSources").onclick = loadSources;

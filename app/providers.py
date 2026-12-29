@@ -98,7 +98,15 @@ class Result(BaseModel):
     error: str | None = None
 
 
+class Origin(BaseModel):
+    name: str
+    start_byte: int
+    end_byte: int
+    rotated: bool = False
+
+
 class Report(BaseModel):
+    origin: Origin | None = None
     analysis: Analysis
     results: list[Result]
     allow_hosted: bool

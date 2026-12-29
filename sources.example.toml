@@ -1,0 +1,22 @@
+# Copy to sources.toml. Set absolute paths and choose a public, non-sensitive name.
+interval_seconds = 60
+
+[[sources]]
+name = "orders-demo"
+kind = "file"
+path = "/absolute/path/to/logaliser/examples/linked-checkout.txt"
+start_at = "beginning"
+save = "all"
+
+# Requires the optional sftp extra. Pin the host key independently first.
+# [[sources]]
+# name = "production-web"
+# kind = "sftp"
+# host = "logs.example.org"
+# port = 22
+# username = "log-reader"
+# path = "/logs/application.log"
+# key_file = "/absolute/private/path/reader_key"
+# known_hosts = "/absolute/private/path/known_hosts"
+# start_at = "end"
+# save = "issues"

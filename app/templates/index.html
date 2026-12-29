@@ -11,10 +11,13 @@
 {% macro icon(path) %}<svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{path}}"/></svg>{% endmacro %}
 <header><div class="wrap nav">
 <a href="/" class="brand">{{icon('M2 12h5l3-9 4 18 3-9h5')}}Logaliser</a>
+<button id="sources" class="plain">{{icon('M3 3h18v7H3z M3 14h18v7H3z M6 6.5h1 M6 17.5h1')}}Sources</button>
 <button id="history" class="plain">{{icon('M3 4v6h6 M3 10a9 9 0 1 1 2 8 M12 7v5l3 2')}}History</button>
 <button id="new">{{icon('M12 5v14M5 12h14')}}New investigation</button>
 </div></header>
 <main class="wrap">
+{% set flow_index={} %}
+{% if assessment %}{% for flow in assessment.flows %}{% for line in flow.events %}{% set _=flow_index.update({line:flow.label}) %}{% endfor %}{% endfor %}{% endif %}
 <div class="eyebrow"><span class="dot"></span>{{ 'Saved report · ' ~ key[:8] if key else 'Sample report · checkout-api' }}</div>
 <div class="heading"><h1>{{ 'Investigation report' if key else 'Checkout service disruption' }}</h1>
 {% if key %}<div class="actions"><a href="/api/reports/{{key}}" download="logaliser-{{key[:8]}}.json">Export JSON ↓</a><button class="plain" id="delete" data-id="{{key}}">Delete</button></div>{% endif %}
@@ -22,6 +25,7 @@
 <div class="sub">
 {{ 'Hosted inference allowed' if report.allow_hosted else 'Local only' }} <b>·</b>
 {{ 'Gateway fallback enabled' if report.allow_fallback else 'Fallback off' }} <b>·</b>
+{% if report.origin %}Source {{report.origin.name}} · bytes [{{report.origin.start_byte}}, {{report.origin.end_byte}}){% if report.origin.rotated %} · File changed{% endif %} <b>·</b>{% endif %}
 {{ a.evidence|length }} sampled events{% if assessment and assessment.extended_evidence %} with context{% endif %} <b>·</b> {{a.masked}} {{ 'line' if a.masked==1 else 'lines' }} masked
 {% if a.levels.get('OTHER') %}<b>·</b> {{a.levels.OTHER}} without a recognized level{% endif %}
 </div>
@@ -67,20 +71,27 @@
 </article>
 {% endfor %}
 </section>
+{% if assessment and assessment.flows %}{% include "flows.html" %}{% endif %}
 {% if a.insights %}{% include "insights.html" %}{% endif %}
-<div class="section"><h2>Event log</h2><span id="total">{{a.events|length}} events</span></div>
+<div class="section" id="events"><h2>Event log</h2><span id="total">{{a.events|length}} events</span></div>
 <section class="card viewer">
 <div class="filters">
 <select id="level" aria-label="Filter by severity"><option value="">All levels</option>{% for level in a.levels %}<option>{{ level }}</option>{% endfor %}</select>
+{% if assessment and assessment.flows %}
+<select id="flowFilter" aria-label="Filter events by request">
+<option value="">All requests</option>
+{% for flow in assessment.flows %}<option value="{{flow.label}}">{{flow.label}}</option>{% endfor %}
+</select>
+{% endif %}
 <label><input type="checkbox" id="sampled"> Sampled only</label>
 <input type="search" id="search" placeholder="Search events…" aria-label="Search events">
 </div>
 <div class="table">
 <table><thead><tr><th>Line</th><th>Time</th><th>Level</th><th>Message</th><th title="Matching pattern count">Count</th></tr></thead>
 <tbody>{% for e in a.events %}
-<tr id="{{e.id}}" data-level="{{e.level}}" data-sampled="{{ 1 if e.id in a.evidence else 0 }}">
+<tr id="{{e.id}}" data-flow="{{flow_index.get(e.id,'')}}" data-level="{{e.level}}" data-sampled="{{ 1 if e.id in a.evidence else 0 }}">
 <td>{{e.id}}</td><td title="{{e.time}}">{{ e.time[11:19] if 'T' in e.time else e.time or '—' }}</td>
-<td><span class="badge {{e.level}}">{{e.level}}</span></td><td>{% if e.service %}<span class="service">{{e.service}}</span> {% endif %}{{e.message}}</td><td>{{"—" if e.excluded else e.count|string ~ "×"}}</td>
+<td><span class="badge {{e.level}}">{{e.level}}</span></td><td>{% if e.service %}<span class="service">{{e.service}}</span> {% endif %}{% if flow_index.get(e.id) %}<span class="trace-label">{{flow_index[e.id]}}</span> {% endif %}{{e.message}}</td><td>{{"—" if e.excluded else e.count|string ~ "×"}}</td>
 </tr>{% endfor %}</tbody></table>
 </div></section>
 <p class="note">Events follow file order. Count shows matching patterns across the full input. Check the evidence before acting on a finding.</p>
@@ -106,12 +117,23 @@
 </div>
 <a class="saved" href="/">Open checkout sample</a>
 </dialog>
+<dialog id="sourceList" aria-labelledby="sourceTitle">
+<div class="line"><h2 id="sourceTitle">Log sources</h2><button class="close plain" aria-label="Close">×</button></div>
+<div class="line source-header"><span class="summary">Offline analysis · last poll in UTC</span><button id="refreshSources" class="plain">Refresh</button></div>
+<div id="sourceRows" role="status"></div>
+<details id="setupSource"><summary>Connect a file or SFTP server</summary>
+<p>Copy <code>sources.example.toml</code> to <code>sources.toml</code> and set the absolute log path. Start the collector from a second terminal in the same project.</p>
+<pre>uv run --locked python -m app.collect --config sources.toml</pre>
+<p>For SFTP add <code>--extra sftp</code> after <code>--locked</code>. Use a read-only account and verify the host key first. Keep access details outside the browser.</p>
+<p>The worker and the web app must use the same local database. Stop the worker to pause collection. A saved status reflects the last check and may be stale.</p>
+</details></dialog>
 <dialog id="editor">
 <div class="line"><h2>New investigation</h2><button class="close plain" aria-label="Close">×</button></div>
 <form id="job">
 <div class="line samples"><label class="upload">Choose file<input id="file" type="file" accept=".txt,.log,.jsonl"></label>
-<button type="button" id="example" class="plain">Use sample</button><button type="button" class="plain" id="recurring">Try recurring failure</button></div>
+<button type="button" id="example" class="plain">Use sample</button><button type="button" class="plain" id="recurring">Try recurring failure</button><button type="button" class="plain" id="linked">Trace checkout</button></div>
 <textarea id="logs" required aria-label="Log input" placeholder="Paste text or JSON lines here…"></textarea>
+<template id="linkedData">{{linked}}</template>
 <template id="recurringData">{{recurring}}</template>
 <template id="exampleData">{{demo}}</template>
 <div id="inputStats" class="note"></div>

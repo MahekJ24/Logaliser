@@ -10,3 +10,4 @@
 !migrations/**
 **/__pycache__/
 **/*.pyc
+!examples/linked-checkout.txt

@@ -15,10 +15,15 @@ from .findings import sample
 from .knowledge import KB
 from .providers import Investigation, Report, configured, investigate
 from .quality import INVALID_TEXT, InputError, invalid_constant, unique_fields
+from .sources import SourceStatus
+from .sources import summaries as source_summaries
 from .storage import ROOT, StaleSelection, Store
+from .tracing import flow_message
 
 TEMPLATES = Jinja2Templates(directory=ROOT / "app/templates")
+TEMPLATES.env.filters["flow_message"] = flow_message
 DEMO = (ROOT / "examples/checkout.txt").read_text()
+LINKED = (ROOT / "examples/linked-checkout.txt").read_text()
 RECURRING = (ROOT / "examples/recurring-storage.txt").read_text()
 LABELS = {
     "mock": "Offline rules",
@@ -133,12 +138,17 @@ def create_app() -> FastAPI:
                 "a": current.analysis,
                 "key": key,
                 "demo": DEMO,
+                "linked": LINKED,
                 "recurring": RECURRING,
                 "options": options,
                 "labels": LABELS,
                 "default": "gateway" if "gateway" in options else "mock",
             },
         )
+
+    @app.get("/api/sources")
+    def sources() -> list[SourceStatus]:
+        return source_summaries(app.state.store)
 
     @app.get("/api/reports")
     def history(offset: int = Query(default=0, ge=0)):

@@ -45,6 +45,7 @@ Input errors return 422 with `detail` and, for errors raised by the log parser, 
 
 | Method | Path | Result |
 | --- | --- | --- |
+| GET | `/api/sources` | Last recorded status for each log source. This endpoint is read-only |
 | GET | `/health` | Process and SQLite read check |
 | GET | `/api/history` | All local summaries, each with `id`, `title` and `created` in UTC |
 | PATCH | `/api/reports/{id}` | Send `{"title":"Orders outage"}` to rename the summary. Use 1–100 printable characters and avoid sensitive names |
@@ -57,6 +58,12 @@ Input errors return 422 with `detail` and, for errors raised by the log parser, 
 Batch deletion accepts a nonempty list of distinct lowercase report IDs. It deletes only the submitted IDs. The server rolls back the full selection with 409 if any ID has disappeared. Reload history and review the new list. The same request envelope limit applies to large batches. Deletion is permanent in the application and leaves external exports untouched.
 
 Unknown reports return 404. Cross-origin writes return 403. An oversized request envelope returns 413, an unsupported media type 415 and invalid submissions 422. Log text is bounded to 256 KiB in UTF-8, 2,000 physical lines and 4,096 characters per line. The complete JSON envelope is limited to 525,312 bytes. Files selected in the UI are read locally as text and posted as JSON.
+
+## V5 additions
+
+New snapshots include `analysis.events[].context` with report-local `trace`, `request`, `span` and `parent` labels, the recognized `dependency` name and an `invalid` flag. `analysis.assessment.flows` contains cross-service groups. Each group lists its label, services, line IDs, failed line IDs, observed duration and the longest supported path. `hops` holds source and target line IDs, a positive delay in seconds and a basis of `dependency`, `parent_span` or `both`. The evidence graph exposes these as `possible_propagation`. Extended model previews include only links between selected lines.
+
+A report from the collector has an `origin` object with public source name, inclusive `start_byte`, exclusive `end_byte` and a rotation indicator. Other reports default to null. `GET /api/sources` returns the source name, kind, last check in UTC, status, detail, byte offset, cumulative batches, scanned events, detected rotations and last report ID if available. A stopped collector leaves its last known state. Check the timestamp. No remote configuration endpoint exists.
 
 ## V3 report additions
 

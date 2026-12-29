@@ -2,7 +2,7 @@
 
 Logaliser is a self-hosted workbench for investigating application failures. Paste a log excerpt, inspect recurring errors and follow a hypothesis back to the lines that support it. Run the same evidence through a local model, an LLM gateway or a hosted model to compare their findings side by side.
 
-**Offline investigation engine v4.1** checks input quality and scans every usable event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
+**Offline investigation engine v5** checks input quality and scans every usable event against a [versioned knowledge base](app/knowledge.toml). It connects failure signals with affected routes, measures changes after corrective actions and preserves repeat failures after a temporary recovery. Click a line reference to verify any observation. It runs entirely on the local machine.
 
 ![Recurring storage exhaustion in the offline v4 reports example](docs/v4.png)
 
@@ -26,13 +26,25 @@ Open [localhost:8000](http://localhost:8000). The sample works offline after ins
 
 The warning and subsequent failures suggest a useful next check. They cannot establish whether the deployment, traffic or a leak caused the problem.
 
+### Trace a checkout across services
+
+Choose **New investigation → Trace checkout → Offline rules** and run the [11-line example](examples/linked-checkout.txt). Open **Cross-service requests**. The ledger reports storage exhaustion at L5. Orders reports a failed write 41 ms later at L7, then the edge service returns 503 another 28 ms later at L8. Both callers name their dependency and both span relationships agree. A simultaneous mailer problem belongs to another trace.
+
+Use **Why these links?** to check the observations. Switch to R1 to see a shared request without a failure path. **Show in event log** filters the table by the selected group. The labels are local to one investigation.
+
+### Analyze new server logs periodically
+
+The optional collector follows local files or uses read-only SFTP access. It saves offline reports to the same local database. Manual investigations work without any collector, SSH library or server connection.
+
+Follow the [server integration guide](docs/server-integration.md) for a two-terminal demo, SSH key setup, cPanel options, a WHMCS event design and operational limits. **Sources** shows the last check, errors and latest saved report. Each batch is an independent investigation. To trace services together, supply a single time-ordered stream with shared identifiers.
+
 ### Investigate a recurring failure
 
 Choose **New investigation → Try recurring failure → Offline rules** to load [30 synthetic events](examples/recurring-storage.txt). Try the default preview, then enable **Extended evidence** and compare the two samples. The offline result uses the complete log with either option.
 
 In the report, filter the timeline to `reports`. Disk usage drops from 100% to 64% after an 8 GiB cleanup, then reaches 96% in 30 seconds. The later connection pool reset has no measured effect in the evidence. Expand **Evidence links** to inspect possible downstream failures. In **Observed impact**, find the first successful export 45 seconds after a 503, followed by a second failure 28 seconds later. The successful request on `mirror` belongs to another service.
 
-History preserves the original findings. To use v4 on an earlier incident, submit its sanitized source again.
+History preserves the original findings. To use v5 on an earlier incident, submit its sanitized source again.
 
 ### Check a damaged log
 
@@ -76,7 +88,8 @@ Choose up to three routes per investigation. The UI preselects the gateway when 
 
 ## Documentation
 
-- [Offline engine v4.1](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
+- [Server integration](docs/server-integration.md) covers local files, SFTP, cPanel and WHMCS.
+- [Offline engine v5](docs/offline-engine.md) explains scoring, the incident timeline and how to extend the dictionary.
 - [Gateway walkthrough and native providers](docs/providers.md) covers the first request, consent, mock behaviour and troubleshooting.
 - [API reference](docs/api.md) includes runnable examples, limits and error handling.
 - [Architecture and data handling](docs/architecture.md) describes parsing, inference boundaries, persistence and limitations.
@@ -94,4 +107,4 @@ uv run python -m evaluations.compare --strict
 uv run python -m evaluations.compare --cases evaluations/extra.json --strict
 ```
 
-The offline checks require no credentials. CI checks 75 input-handling cases and 50 classification fixtures, then compares 100 synthetic incidents against [labelled results](docs/evaluation.md). Evaluate real model quality separately with independently labelled incidents.
+The offline checks require no external credentials. CI tests the optional SFTP reader against a local server with ephemeral keys. CI checks 75 input-handling cases and 50 classification fixtures, then compares 100 synthetic incidents against [labelled results](docs/evaluation.md). Evaluate real model quality separately with independently labelled incidents.

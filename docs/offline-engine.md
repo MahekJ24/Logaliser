@@ -1,6 +1,28 @@
-# Offline investigation engine v4.1
+# Offline investigation engine v5
 
 Choose **Offline rules** in a new investigation. The engine evaluates the sanitized input before a model sample exists. It operates with no external services, embeddings, downloads or training step. The server loads [knowledge.toml](../app/knowledge.toml) at startup using Python's standard TOML reader and a [validated schema](../app/knowledge.py).
+
+## Cross-service evidence
+
+The [tracing pass](../app/tracing.py) operates on one investigation. It accepts flat JSON keys and named text fields. Each record still needs a recognizable log event and a service name to participate. Use [the checkout fixture](../examples/linked-checkout.txt) to verify ingestion.
+
+| Field | Interpretation |
+| --- | --- |
+| `trace_id` or `traceId` | Preferred grouping key, such as a 32-character hex trace ID |
+| `request_id`, `req_id`, `x-request-id` or `correlation_id` | Fallback grouping when a trace ID is absent |
+| `span_id` and `parent_span_id` | A child event identifies the caller by its parent span within a trace |
+| `traceparent` | An **inbound** [W3C version 00 header](https://www.w3.org/TR/trace-context/). Extracts the trace ID and remote parent span. Keep the local span ID separate |
+| `dependency`, `upstream` or `peer.service` | An explicit service name reported by the caller. Must match the earlier failing service |
+
+Flat field names tolerate common case and separator variations. Use 3–96 character string IDs with letters, numbers, dots, underscores, hyphens or colons, starting with a letter or digit. All-zero values, common placeholders, malformed headers and conflicting IDs trigger a quality issue. Reports carry aliases such as T1, R1 and S1 for recognized fields. Aliases reset for each analysis. They are unsuitable for joining reports. Other occurrences of an identifier in arbitrary text can remain visible. Review masked samples before sharing.
+
+A trace takes precedence over a request ID. The engine never fills in a missing trace by stitching request IDs across groups. Different trace IDs stay separate. A group must span at least two named services. A clock reversal, incompatible clocks or a span of more than five minutes from the first event starts a separate window. Invalid clocks do not participate. Entirely untimed streams permit shared context across 30 physical lines.
+
+A possible failure path needs strictly ordered timestamps, a shared ID, two failed services and either a named dependency or a matching child-to-parent span. Failure includes HTTP 5xx or a non-benign ERROR without a parsed HTTP status. Ambiguous child services require a named dependency. A later successful HTTP response or explicit recovery on the same trace clears that service as a current candidate. The evidence graph preserves the supported hops. The report highlights the longest path and shows the basis for each link. A matching request ID gives limited confidence. A matching trace and a supported hop give moderate confidence.
+
+A path describes reported failures in file order. It cannot prove a root cause, detect spoofed IDs, align skewed clocks or reconstruct unlogged calls. A shared request with no supported direction appears as context only. The existing route-level success indicator still describes the method, path and service across requests. It cannot establish that a specific transaction completed.
+
+For instrumentation, see the [OpenTelemetry log record data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/). Use a flat log export for V5. Native OTLP payloads require a separate adapter.
 
 ## Try a mixed failure
 
