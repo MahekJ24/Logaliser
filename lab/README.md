@@ -34,6 +34,8 @@ Start with cases 1–2. A valid order and an invalid quantity produce different 
 | 09 | Catch a missing cart key in the API | 500 | `exception` opens on `checkout` |
 | 10 | Perform a normal checkout | 201 | No new incident or unverified closure |
 
+The grader also checks how the engine linked each failure, its support level and a positive time gap. The pool case and the Nginx edge use named dependencies. In case 7 the Redis client records its parent span and checkout omits the dependency name. Case 8 supplies both a matching span and the named PostgreSQL client. These spans describe the instrumented client operations inside the checkout application. Open **Incident** to verify the link explanations, including when one request spans multiple collector polls.
+
 The expected final board has four incidents. The pool is recovering. The other three remain open for investigation. The SQL rule identifies a database problem broadly. The query cancellation itself is verified by the server error code in the checkout response.
 
 ## Where the evidence comes from

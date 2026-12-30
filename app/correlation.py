@@ -10,7 +10,7 @@ from .actions import correlate
 from .engine import NEGATIVE, Assessment, Link, Milestone, nearby
 from .incident import Insights
 from .knowledge import KB
-from .tracing import compatible, journeys
+from .tracing import BASIS_TEXT, compatible, journeys, service_relations
 
 if TYPE_CHECKING:
     from .analysis import Event
@@ -141,11 +141,7 @@ def connections(
                 )
     for flow in assessment.flows:
         for hop in flow.hops:
-            basis = {
-                "dependency": "The caller names the failing dependency",
-                "parent_span": "The failed child span identifies its parent",
-                "both": "The named dependency and parent span agree",
-            }[hop.basis]
+            basis = BASIS_TEXT[hop.basis]
             add(
                 hop.source,
                 hop.target,
@@ -158,6 +154,7 @@ def connections(
 
 def explain(events: list[Event], a: Assessment, info: Insights):
     a.flows = journeys(events)
+    a.service_relations = service_relations(events, a.flows)
     a.links = connections(events, a, info)
     if not a.ranked:
         return
@@ -176,12 +173,14 @@ def explain(events: list[Event], a: Assessment, info: Insights):
     ]
     notes = [lead.observation]
     hits = {line for ep in episodes for line in ep.hits}
-    for flow in a.flows:
-        if flow.path and flow.path[0] in hits:
-            notes.append(
-                f"Linked failures across {len({by_id[line].service for line in flow.path})} services suggest possible propagation. Verify the dependency calls in the trace."
-            )
-            break
+    linked = next(
+        (group for flow in a.flows for group in flow.groups if group.origin in hits),
+        None,
+    )
+    if linked:
+        notes.append(
+            f"Linked failures across {len(linked.affected_services) + 1} services suggest possible propagation. Verify the dependency calls in the trace."
+        )
     if series:
         first = series.points[0]
         peak = series.peak
@@ -301,6 +300,19 @@ def select_evidence(
         if top_flow.path:
             take("Possible failure origin", top_flow.path[0])
             take("Linked failure", top_flow.path[-1], *top_flow.path[1:5])
+            # Keep the immediate parent of an additional terminal in the preview.
+            parents = {hop.target: hop.source for hop in top_flow.hops}
+            branch = next(
+                (
+                    tip
+                    for tree in top_flow.groups
+                    for tip in tree.tips
+                    if tip != top_flow.path[-1]
+                ),
+                None,
+            )
+            if branch and len(chosen) <= limit - 2:
+                take("Parallel failure", parents[branch], branch)
         elif top_flow.failures:
             take(
                 "Shared request",

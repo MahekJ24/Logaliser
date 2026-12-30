@@ -5,7 +5,8 @@ from fastapi.testclient import TestClient
 
 from app.analysis import analyze
 from app.findings import prompt, sample
-from app.main import LINKED, create_app
+from app.main import BRANCHED, LINKED, create_app
+from app.providers import Report
 from app.quality import InputError
 
 
@@ -188,3 +189,142 @@ def test_successful_retry_breaks_a_stale_failure_chain():
     )
     assert a.assessment.flows[0].failures == ["L1", "L3"]
     assert not a.assessment.flows[0].hops
+
+
+def test_parallel_impacts_and_repeated_links_are_report_local():
+    a = analyze(BRANCHED, extended_evidence=True)
+    first, second, third = a.assessment.flows
+    (tree,) = first.groups
+    assert tree.origin == "L2"
+    assert tree.affected_services == ["orders", "receipts", "edge"]
+    assert tree.tips == tree.http_errors == ["L4", "L5"]
+    assert first.path == ["L2", "L3", "L5"]
+    assert first.unlinked == {"L6": "The request IDs conflict."}
+    assert {"L2", "L3", "L4", "L5"} <= set(a.evidence)
+    assert "4 services" in a.assessment.ranked[0].observation
+    assert [h.basis for h in second.hops] == ["both", "parent_span"]
+    assert not third.hops and "Multiple" in third.unlinked["L12"]
+    pairs = a.assessment.service_relations
+    assert [(r.dependency, r.caller, r.distinct_ids, r.http_errors) for r in pairs] == [
+        ("ledger", "orders", 2, 0),
+        ("orders", "edge", 2, 2),
+        ("ledger", "receipts", 1, 1),
+    ]
+    assert pairs[1].first == ("L3", "L5")
+    assert "order-a" not in a.model_dump_json()
+    assert "export-b" not in prompt(a)
+
+
+def test_same_trace_can_hold_independent_failure_trees_and_unlinked_context():
+    a = analyze(
+        "10:00:00 ERROR service=db trace_id=abc disk full\n"
+        "10:00:01 ERROR service=cache trace_id=abc timeout\n"
+        "10:00:02 ERROR service=cart trace_id=abc dependency=cache GET /cart 504\n"
+        "10:00:03 ERROR service=api trace_id=abc dependency=db GET /orders 500\n"
+        "10:00:04 ERROR service=mail trace_id=abc send failed"
+    )
+    (f,) = a.assessment.flows
+    assert [(t.origin, t.tips) for t in f.groups] == [("L2", ["L3"]), ("L1", ["L4"])]
+    assert set(f.unlinked) == {"L5"}
+    assert all(len(t.affected_services) == 1 for t in f.groups)
+    assert len(a.assessment.service_relations) == 2
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "reason"),
+    [
+        (
+            "request_id=task-a parent_span_id=api",
+            "request_id=task-b span_id=api",
+            "request IDs",
+        ),
+        ("span_id=api", "span_id=api", "reused"),
+        (
+            "parent_span_id=api span_id=child",
+            "span_id=api parent_span_id=child",
+            "each other",
+        ),
+        ("parent_span_id=app", "span_id=api", "disagree"),
+    ],
+)
+def test_conflicting_evidence_overrides_a_dependency(source, target, reason):
+    a = analyze(
+        f"10:00:00 ERROR service=db trace_id=abc {source} disk full\n"
+        f"10:00:01 ERROR service=api trace_id=abc {target} dependency=db GET /orders 500"
+    )
+    (f,) = a.assessment.flows
+    assert not f.groups and reason in f.unlinked["L2"]
+    assert not a.assessment.service_relations
+    assert not any(link.kind == "possible_propagation" for link in a.assessment.links)
+
+
+def test_invalid_named_dependency_cannot_fall_back_to_a_span():
+    a = analyze(
+        "10:00:00 ERROR service=db trace_id=abc span_id=dbs parent_span_id=api disk full\n"
+        '10:00:01 ERROR service=api trace_id=abc span_id=api dependency="bad service" GET /a 503'
+    )
+    assert not a.assessment.flows and a.quality.issues[0].code == "invalid_context"
+
+
+def test_sibling_requests_survive_selective_retry_and_need_disambiguation():
+    a = analyze(
+        "10:00:00 ERROR service=db trace_id=abc request_id=one disk full\n"
+        "10:00:01 ERROR service=db trace_id=abc request_id=two disk full\n"
+        "10:00:02 ERROR service=cart trace_id=abc dependency=db GET /cart 500\n"
+        "10:00:03 INFO service=db trace_id=abc request_id=one retry succeeded\n"
+        "10:00:04 INFO service=db trace_id=abc request_id=two not recovered\n"
+        "10:00:05 ERROR service=api trace_id=abc dependency=db GET /orders 503"
+    )
+    (f,) = a.assessment.flows
+    assert "Multiple" in f.unlinked["L3"]
+    assert f.path == ["L2", "L6"]
+
+
+def test_parent_span_collision_resolved_by_named_child_only():
+    logs = BRANCHED.splitlines()[-3:]
+    logs[-1] = logs[-1].replace("span_id=", "dependency=pricing span_id=")
+    (f,) = analyze("\n".join(logs)).assessment.flows
+    assert f.path == ["L2", "L3"] and f.hops[0].basis == "both"
+    assert set(f.unlinked) == {"L1"}
+
+
+def test_reusing_one_id_across_windows_counts_one_identity():
+    a = analyze(
+        "10:00:00 ERROR service=db request_id=job disk full\n"
+        "10:00:01 ERROR service=api request_id=job dependency=db GET /orders 503\n"
+        "11:00:00 ERROR service=db request_id=job disk full\n"
+        "11:00:01 ERROR service=api request_id=job dependency=db GET /orders 503"
+    )
+    assert len(a.assessment.flows) == 2
+    (row,) = a.assessment.service_relations
+    assert row.distinct_ids == 1 and row.occurrences == row.http_errors == 2
+
+
+def test_wide_tree_is_stored_as_edges_and_terminal_ids():
+    logs = ["12:00:00.000 ERROR service=data trace_id=abc disk full"]
+    logs.extend(
+        f"12:00:00.{i:06} ERROR service=s{i} trace_id=abc dependency=data failed"
+        for i in range(1, 2000)
+    )
+    (f,) = analyze("\n".join(logs)).assessment.flows
+    (tree,) = f.groups
+    assert len(tree.tips) == len(tree.affected_services) == len(f.hops) == 1999
+    assert f.path == ["L1", "L2"] and not f.unlinked
+
+
+def test_report_reload_and_pre_upgrade_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOGALISER_DB", str(tmp_path / "test.db"))
+    with TestClient(create_app()) as client:
+        saved = client.post("/api/reports", json={"logs": BRANCHED}).json()
+        payload = client.get("/api/reports/" + saved["id"]).json()
+        assert payload == saved["report"]
+        html = client.get(saved["url"]).text
+        assert 'class="branch"' in html and "The request IDs conflict." in html
+        assert "Service links across all requests" in html
+        assessment = payload["analysis"]["assessment"]
+        assessment.pop("service_relations")
+        for flow in assessment["flows"]:
+            del flow["groups"], flow["unlinked"]
+        old = Report.model_validate(payload)
+        assert not old.analysis.assessment.service_relations
+        assert old.analysis.assessment.flows[0].path == ["L2", "L3", "L5"]

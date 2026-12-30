@@ -77,8 +77,16 @@ class Traffic:
         code, outcome = RESPONSES[mode]
         if mode in DEPENDENCIES:
             dep, msg = DEPENDENCIES[mode]
-            log(dep, "ERROR", msg)
-            log("checkout", "ERROR", "Order creation failed", dependency=dep)
+            child = (
+                {}
+                if mode == "pool"
+                else {"span_id": "cli-op", "parent_span_id": "api-op"}
+            )
+            caller = {} if mode == "redis" else {"dependency": dep}
+            if child:
+                caller["span_id"] = "api-op"
+            log(dep, "ERROR", msg, **child)
+            log("checkout", "ERROR", "Order creation failed", **caller)
             self.contended = mode == "pool"
         elif mode == "exception":
             log("checkout", "ERROR", "KeyError: missing sku in shopping cart")
@@ -188,3 +196,15 @@ def test_download_is_self_contained_and_data_cannot_close_the_script_tag():
     assert "</script><script>alert(1)" not in render(
         {"error": "</script><script>alert(1)"}
     )
+
+
+def test_incorrect_link_basis_fails_the_live_grader(traffic):
+    def tampered(path):
+        result = traffic.web(path)
+        if "activity" in result:
+            result["activity"][-1]["basis"] = "parent_span"
+        return result
+
+    result, _ = exercise(PLAN[2], tampered, traffic.send, 0, timeout=0)
+    assert result["checks"]["response"] and result["checks"]["evidence links"]
+    assert not result["passed"] and not result["checks"]["relationship evidence"]

@@ -78,11 +78,19 @@ For a status change, send the revision from the summary in a JSON body.
 
 Use `investigate` from open, `resolve` from any active state and `reopen` from resolved. Missing IDs return 404. Invalid inputs return 422. A conflicting state, stale revision or unexpected demo step returns 409. Fetch the latest evidence before trying again.
 
-For an evidence entry, open `/reports/{report}#{line}`. Linked failures also reference `previous_report` and `previous_line`. Operator actions have a null report and UTC time. Deleting a report also removes its supporting activity and dependent links. There is no public log receiver. See [collector configuration](server-integration.md).
+For an evidence entry, open `/reports/{report}#{line}`. Linked failures also reference `previous_report` and `previous_line`. New impact entries include `basis`, positive `seconds` since the predecessor and `confidence` (`moderate` for trace evidence, `limited` for request-only evidence). Older activity can return null for these fields. Use the report ID and line together because each batch restarts line numbering. Operator actions have a null report and UTC time. Deleting a report also removes its supporting activity and dependent links. There is no public log receiver. See [collector configuration](server-integration.md).
 
 ## V5 additions
 
 New snapshots include `analysis.events[].context` with report-local `trace`, `request`, `span` and `parent` labels, the recognized `dependency` name and an `invalid` flag. `analysis.assessment.flows` contains cross-service groups. Each group lists its label, services, line IDs, failed line IDs, observed duration and the longest supported path. `hops` holds source and target line IDs, a positive delay in seconds and a basis of `dependency`, `parent_span` or `both`. The evidence graph exposes these as `possible_propagation`. Extended model previews include only links between selected lines.
+
+The offline report adds the following fields. An older snapshot loads with empty collections. The existing `path` remains the longest supported sequence.
+
+| Field | Meaning |
+| --- | --- |
+| `analysis.assessment.flows[].groups[]` | One connected set of failures. `origin` is the earliest linked line, `affected_services` lists distinct later services, `tips` lists terminal line IDs and `http_errors` lists linked caller 5xx lines. Walk `hops` backwards from a tip to recover its path. |
+| `analysis.assessment.flows[].unlinked` | A mapping from isolated failure line IDs to reasons. The keys exclude every event participating in a supported link. |
+| `analysis.assessment.service_relations[]` | One row per ordered `dependency` and `caller` with direct hop count `occurrences`, count of `distinct_ids`, caller 5xx count `http_errors` and the first observed line pair `first`. No cross-report identifiers are exported. |
 
 A report from the collector has an `origin` object with public source name, inclusive `start_byte`, exclusive `end_byte` and a rotation indicator. Other reports default to null. `GET /api/sources` returns the source name, kind, last check in UTC, status, detail, byte offset, cumulative batches, scanned events, detected rotations and last report ID if available. Continuous collectors also provide `interval_seconds` and `overdue`. A stopped collector leaves its last recorded status. Check `overdue` and the UTC timestamp. A one-shot or older checkpoint has no known schedule and returns null for both fields. [Readiness and worker checks](deployment.md#check-the-deployment) are independent. No remote configuration endpoint exists.
 

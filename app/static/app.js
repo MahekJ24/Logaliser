@@ -82,10 +82,12 @@ byId("strictInput").onchange = resetConsent;
 document
   .querySelectorAll("[name=route]")
   .forEach((box) => (box.onchange = resetConsent));
-byId("recurring").onclick = () => {
-  logs.value = byId("recurringData").content.textContent;
-  resetConsent();
-};
+for (const name of ["example", "recurring", "linked", "branched"]) {
+  byId(name).onclick = () => {
+    logs.value = byId(name + "Data").content.textContent;
+    resetConsent();
+  };
+}
 const scope = byId("timelineService");
 if (scope) {
   const phases = [...document.querySelectorAll(".phase")];
@@ -98,10 +100,6 @@ if (scope) {
     byId("phaseCount").textContent = total + " of " + phases.length + " events";
   };
 }
-byId("example").onclick = () => {
-  logs.value = byId("exampleData").content.textContent;
-  resetConsent();
-};
 byId("file").onchange = async (event) => {
   const file = event.target.files[0];
   if (!file) return;
@@ -209,13 +207,28 @@ job.onsubmit = (event) => {
   submit(false);
 };
 
-byId("linked").onclick = () => {
-  logs.value = byId("linkedData").content.textContent;
-  resetConsent();
-};
 if (flowFilter) {
   const choice = byId("flowChoice");
   const flows = [...document.querySelectorAll(".flow")];
+  for (const flow of flows) {
+    const branch = flow.querySelector(".branch");
+    if (!branch) continue;
+    const nodes = new Map(
+      [...flow.querySelectorAll("[data-line]")].map((a) => [a.dataset.line, a]),
+    );
+    branch.onchange = () => {
+      const path = new Set();
+      let line = branch.value;
+      while (nodes.has(line) && !path.has(line)) {
+        path.add(line);
+        line = nodes.get(line).dataset.parent;
+      }
+      for (const [id, node] of nodes) {
+        node.hidden = !path.has(id);
+        if (node.dataset.parent) node.previousElementSibling.hidden = node.hidden;
+      }
+    };
+  }
   flowFilter.onchange = filter;
   choice.onchange = () => {
     for (const el of flows) el.hidden = el.dataset.flow !== choice.value;
