@@ -20,6 +20,16 @@ Open [the demo](http://127.0.0.1:8010/incidents). Choose **Start investigation â
 
 This local process uses a temporary database, a synthetic log file and offline rules. It ignores the normal database and model configuration. Stop with Ctrl+C to discard the session.
 
+## Test against a live checkout stack
+
+The optional [Docker incident lab](lab/README.md) runs Nginx, FastAPI, PostgreSQL and Redis alongside a separate workbench and collector. Compare ten controlled requests with the actual offline findings. Two requests return HTTP 504 for different reasons.
+
+```sh
+docker compose -p logaliser-lab -f lab/compose.yaml up --build --wait
+```
+
+Open the [lab console](http://127.0.0.1:8021), choose **Run all** and inspect the [lab monitor](http://127.0.0.1:8020/incidents). Save the comparison as HTML or JSON before [resetting the lab](lab/README.md#isolation-and-reset). The normal workbench and its history stay separate.
+
 ## Try it in two minutes
 
 Use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/). Run this command from the checkout containing `pyproject.toml`.

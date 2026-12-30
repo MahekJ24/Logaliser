@@ -1,5 +1,9 @@
 # Evaluation and development
 
+## Live integration check
+
+The [Docker lab](../lab/README.md) compares ten real HTTP transactions against a predefined outcome matrix. CI starts a fresh seven-service stack, waits for the production collector and checks each request through the lab API. A failure on any expected HTTP status, offline rule, incident lifecycle transition or evidence link fails the job. The local fixture tests separately exercise broken traces, wrong responses, absent polls and cases split across multiple reports.
+
 ## Offline regression gate
 
 ```sh

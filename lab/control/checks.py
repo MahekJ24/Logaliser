@@ -2,6 +2,7 @@
 
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 
 @dataclass(frozen=True)
@@ -216,6 +217,10 @@ def evaluate(step, code, outcome, reports, prior, after, web):
         and edge.get("http") == {"method": "POST", "path": "/checkout", "status": code}
         and sum(event["service"] == "edge" for _, event in events) == 1
     )
+    expected_services = PATHS.get(step.rule, ["checkout", "edge"])
+    checks["event sequence"] = [
+        e["service"] for _, e in events
+    ] == expected_services and all(e["context"]["trace"] for _, e in events)
     checks["clean offline input"] = all(
         not report["analysis"]["quality"]["issue_count"]
         and not report["allow_hosted"]
@@ -314,5 +319,9 @@ def exercise(step, web, send, offset, timeout=28):
     request_ms = round((time.monotonic() - started) * 1000)
     reports, cursor = wait_for_edge(web, before, timeout)
     result = evaluate(step, code, outcome, reports, prior, board(web), web)
-    result.update(request_ms=request_ms, elapsed_s=round(time.monotonic() - started, 1))
+    result.update(
+        recorded_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        request_ms=request_ms,
+        elapsed_s=round(time.monotonic() - started, 1),
+    )
     return result, cursor["offset"]

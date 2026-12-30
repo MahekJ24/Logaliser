@@ -5,10 +5,11 @@ from threading import Lock
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .checks import PLAN, LabError, exercise, expected
+from .report import render
 
 ROOT = Path(__file__).parent
 
@@ -96,6 +97,15 @@ def create_app():
     @app.get("/api/lab")
     def status():
         return session.summary()
+
+    @app.get("/results.html")
+    def report():
+        return HTMLResponse(
+            render(session.summary()),
+            headers={
+                "Content-Disposition": 'attachment; filename="Logaliser-Lab-Results.html"'
+            },
+        )
 
     @app.post("/api/next")
     def advance(request: Request, x_lab_step: int = Header()):
