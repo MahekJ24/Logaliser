@@ -1,0 +1,27 @@
+name: Live incident lab
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  checkout-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      COMPOSE_FILE: lab/compose.yaml
+      COMPOSE_PROJECT_NAME: logaliser-lab-ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the isolated stack
+        run: docker compose up --build --wait --wait-timeout 130
+      - name: Compare real checkout traffic with offline findings
+        run: python3 lab/check.py
+      - if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --tail 40
+          docker compose exec -T collector tail -n 30 /events/checkout.log || true
+      - if: always()
+        run: docker compose down --volumes

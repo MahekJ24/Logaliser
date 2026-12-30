@@ -1,0 +1,130 @@
+name: logaliser-lab
+x-workbench: &workbench
+  build: ..
+  read_only: true
+  tmpfs:
+    - /tmp:mode=1777
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD: disposable-lab-only
+    networks: [backend]
+    tmpfs:
+      - /var/lib/postgresql/data:size=192m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shop -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  redis:
+    image: redis:7-alpine
+    networks: [backend]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    tmpfs:
+      - /data:size=16m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  checkout:
+    build: ./shop
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGPASSWORD: disposable-lab-only
+    networks: [backend, requests]
+    volumes:
+      - events:/events
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  edge:
+    image: nginx:1.28-alpine
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    user: "10001:10001"
+    read_only: true
+    environment:
+      TZ: UTC
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [requests, traffic]
+    volumes:
+      - events:/events
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      checkout: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  workbench:
+    <<: *workbench
+    ports: ["127.0.0.1:8020:8000"]
+    volumes:
+      - lab-data:/opt/logaliser/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 3s
+      timeout: 4s
+      retries: 20
+
+  collector:
+    <<: *workbench
+    network_mode: none
+    depends_on:
+      workbench: {condition: service_healthy}
+      edge: {condition: service_healthy}
+    command: [".venv/bin/python", "-m", "app.collect", "--config", "/lab.toml"]
+    volumes:
+      - lab-data:/opt/logaliser/data
+      - events:/events:ro
+      - ./collector.toml:/lab.toml:ro
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-m", "app.collect", "--config", "/lab.toml", "--check"]
+      interval: 5s
+      timeout: 5s
+      retries: 8
+
+  console:
+    <<: *workbench
+    networks: [default, traffic]
+    depends_on:
+      collector: {condition: service_healthy}
+    ports: ["127.0.0.1:8021:8080"]
+    volumes:
+      - ./control:/opt/logaliser/control:ro
+    command: [".venv/bin/uvicorn", "control.main:app", "--host", "0.0.0.0", "--port", "8080", "--no-access-log", "--no-proxy-headers"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/lab', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+networks:
+  backend: {internal: true}
+  requests: {internal: true}
+  traffic: {internal: true}
+
+volumes:
+  events:
+  lab-data:

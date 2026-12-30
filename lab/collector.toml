@@ -1,0 +1,8 @@
+interval_seconds = 10
+
+[[sources]]
+name = "checkout-lab"
+kind = "file"
+path = "/events/checkout.log"
+start_at = "beginning"
+save = "all"
