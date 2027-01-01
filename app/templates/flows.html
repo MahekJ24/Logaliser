@@ -14,21 +14,50 @@
   {% for flow in assessment.flows %}
   <div class="flow" data-flow="{{flow.label}}" {% if not loop.first %}hidden{% endif %}>
     {% if flow.path %}
-    <h3>Possible failure path</h3>
-    <div class="flow-path">
-      {% for line in flow.path %}
+    {% set parents={} %}
+    {% set visible={} %}
+    {% set origins={} %}
+    {% set tips={} %}
+    {% for tree in flow.groups %}
+      {% set _=origins.update({tree.origin:true}) %}
+      {% for tip in tree.tips %}{% set _=tips.update({tip:true}) %}{% endfor %}
+    {% endfor %}
+    {% for hop in flow.hops %}{% set _=parents.update({hop.target:hop}) %}{% endfor %}
+    {% for line in flow.path %}{% set _=visible.update({line:true}) %}{% endfor %}
+    <div class="line path-choice">
+      <h3>Possible failure path</h3>
+      {% if tips|length>1 %}
+      <select class="branch" aria-label="Choose a failure branch">
+        {% for line in tips %}
+        {% set e=by_id[line] %}
+        <option value="{{line}}" {% if line==flow.path[-1] %}selected{% endif %}>{{e.service}} · {{e.http.route ~ ' ' ~ e.http.status ~ ' · ' if e.http else ''}}{{line}}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+    </div>
+    {% for tree in flow.groups %}
+    <p class="summary origin-summary">
+      From <a href="#{{tree.origin}}">{{by_id[tree.origin].service}} {{tree.origin}}</a>
+      · {{tree.affected_services|length}} affected {{'caller' if tree.affected_services|length==1 else 'callers'}}
+      · {{tree.tips|length}} {{'branch' if tree.tips|length==1 else 'branches'}}
+      · {{tree.http_errors|length}} linked HTTP 5xx
+    </p>
+    {% endfor %}
+    <div class="flow-path" aria-live="polite">
+      {% for line in flow.failures if line in parents or line in visible or line in origins %}
       {% set e=by_id[line] %}
-      {% if not loop.first %}<span aria-hidden="true">→</span>{% endif %}
-      <a href="#{{line}}"><small>{{'First linked failure' if loop.first else 'Later failure'}}</small>{{e.service}} <code>{{line}} ↘</code>
+      {% if line in parents %}<span aria-hidden="true" {% if line not in visible %}hidden{% endif %}>→</span>{% endif %}
+      <a href="#{{line}}" data-line="{{line}}" data-parent="{{parents[line].source if line in parents else ''}}" {% if line not in visible %}hidden{% endif %}>
+        <small>{% if line in parents %}Later failure · +{{'%g'|format(parents[line].seconds * 1000)}} ms{% else %}First linked failure{% endif %}</small>{{e.service}} <code>{{line}} ↘</code>
         <span>{{e.http.route ~ ' · ' ~ e.http.status if e.http else e.message|flow_message|truncate(105,True)}}</span>
       </a>
       {% endfor %}
     </div>
-    <p class="summary">Arrows follow the reported failures. The first linked service is a starting point for verification. Other causes may be missing from this log.</p>
+    <p class="summary">Arrows follow reported failures. Start with the first linked service and verify the cause in its logs.</p>
     <details class="flow-reasons">
-      <summary>Why these links? · {{flow.hops|length}}</summary>
+      <summary>Why these links? · {{flow.hops|length}} · {{'moderate' if flow.label.startswith('T') else 'limited'}} support</summary>
       {% for hop in flow.hops %}
-      <div><a href="#{{hop.source}}">{{hop.source}}</a> → <a href="#{{hop.target}}">{{hop.target}}</a> · {{'%g'|format(hop.seconds)}} s later ·
+      <div><a href="#{{hop.source}}">{{by_id[hop.source].service}} {{hop.source}}</a> → <a href="#{{hop.target}}">{{by_id[hop.target].service}} {{hop.target}}</a> · {{'%g'|format(hop.seconds)}} s later ·
       {{ {'both':'Named dependency and parent span agree','parent_span':'Child failure preceded its parent span failure','dependency':'Caller named the earlier failing service'}[hop.basis] }}</div>
       {% endfor %}
     </details>
@@ -37,10 +66,30 @@
     <p>{{flow.services|join(' · ')}}</p>
     <p class="summary">The ID links these events. There is insufficient evidence to infer a direction of failure.</p>
     {% endif %}
+    {% if flow.unlinked %}
+    <details class="unlinked" {% if flow.unlinked|length <= 3 %}open{% endif %}>
+      <summary>Unlinked failures · {{flow.unlinked|length}}</summary>
+      {% for line,reason in flow.unlinked.items() %}
+      <div><a href="#{{line}}">{{by_id[line].service}} {{line}}</a> · {{reason}}</div>
+      {% endfor %}
+    </details>
+    {% endif %}
     <div class="citations">{{flow.label}} · {{flow.events|length}} events{% if flow.duration_s is not none %} · {{'%g'|format(flow.duration_s)}} s observed{% endif %}
     {% for line in flow.events[:10] %}<a href="#{{line}}">{{line}} ↘</a>{% endfor %}
     {% if flow.events|length>10 %} +{{flow.events|length-10}} more{% endif %}</div>
   </div>
   {% endfor %}
+  {% if assessment.service_relations and assessment.flows|length>1 %}
+  <details class="flow-reasons" {% if assessment.service_relations|length <= 5 %}open{% endif %}>
+    <summary>Service links across all requests · {{assessment.service_relations|length}}</summary>
+    {% for pair in assessment.service_relations %}
+    <div class="relation">
+      <strong>{{pair.dependency}} → {{pair.caller}}</strong>
+      <span>{{pair.occurrences}} {{'hop' if pair.occurrences==1 else 'hops'}} · {{pair.distinct_ids}} {{'ID' if pair.distinct_ids==1 else 'IDs'}} · {{pair.http_errors}} HTTP 5xx</span>
+      <span>First pair &nbsp;<a href="#{{pair.first[0]}}">{{pair.first[0]}}</a> → <a href="#{{pair.first[1]}}">{{pair.first[1]}}</a></span>
+    </div>
+    {% endfor %}
+  </details>
+  {% endif %}
   <p class="summary">IDs are replaced with local labels for this report. A matching ID alone does not establish causation.</p>
 </section>

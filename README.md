@@ -20,6 +20,16 @@ Open [the demo](http://127.0.0.1:8010/incidents). Choose **Start investigation �
 
 This local process uses a temporary database, a synthetic log file and offline rules. It ignores the normal database and model configuration. Stop with Ctrl+C to discard the session.
 
+## Test against a live checkout stack
+
+The optional [Docker incident lab](lab/README.md) runs Nginx, FastAPI, PostgreSQL and Redis alongside a separate workbench and collector. Compare ten controlled requests with the actual offline findings. Two requests return HTTP 504 for different reasons.
+
+```sh
+docker compose -p logaliser-lab -f lab/compose.yaml up --build --wait
+```
+
+Open the [lab console](http://127.0.0.1:8021), choose **Run all** and inspect the [lab monitor](http://127.0.0.1:8020/incidents). Save the comparison as HTML or JSON before [resetting the lab](lab/README.md#isolation-and-reset). The normal workbench and its history stay separate.
+
 ## Try it in two minutes
 
 Use Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/). Run this command from the checkout containing `pyproject.toml`.
@@ -44,6 +54,18 @@ The warning and subsequent failures suggest a useful next check. They cannot est
 Choose **New investigation → Trace checkout → Offline rules** and run the [11-line example](examples/linked-checkout.txt). Open **Cross-service requests**. The ledger reports storage exhaustion at L5. Orders reports a failed write 41 ms later at L7, then the edge service returns 503 another 28 ms later at L8. Both callers name their dependency and both span relationships agree. A simultaneous mailer problem belongs to another trace.
 
 Use **Why these links?** to check the observations. Switch to R1 to see a shared request without a failure path. **Show in event log** filters the table by the selected group. The labels are local to one investigation.
+
+### Follow two branches of a failure
+
+Select **New investigation → Trace branches → Offline rules** and run the [12-line sample](examples/branched-checkout.txt). Under **Cross-service requests**, switch between the branches and open the linked lines.
+
+| Trace | What to check |
+| --- | --- |
+| T1 | Ledger reports storage exhaustion at L2. One branch runs through orders to checkout (L3 → L5). The other reaches receipts (L4). Exports at L6 carries a conflicting request ID and stays separate. |
+| T2 | The same ledger → orders → edge sequence repeats. The edge identifies its failed child by span alone. **Service links across all requests** counts two distinct IDs for each repeated pair. |
+| T3 | Inventory and pricing both failed under the cart span. The caller names neither service. Check **Unlinked failures** to see why the engine leaves the cause open. |
+
+Each arrow follows the order in which failures were recorded. It points from a dependency to a caller. The [evidence rules](docs/offline-engine.md#cross-service-evidence) describe what the logs can establish.
 
 ### Analyze new server logs periodically
 
