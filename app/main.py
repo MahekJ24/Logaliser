@@ -29,6 +29,7 @@ from .tracing import flow_message
 TEMPLATES = Jinja2Templates(directory=ROOT / "app/templates")
 TEMPLATES.env.filters["flow_message"] = flow_message
 DEMO = (ROOT / "examples/checkout.txt").read_text()
+BRANCHED = (ROOT / "examples/branched-checkout.txt").read_text()
 LINKED = (ROOT / "examples/linked-checkout.txt").read_text()
 RECURRING = (ROOT / "examples/recurring-storage.txt").read_text()
 LABELS = {
@@ -174,6 +175,7 @@ def create_app(*, demo: bool = False) -> FastAPI:
                 "demo_mode": demo,
                 "demo": DEMO,
                 "linked": LINKED,
+                "branched": BRANCHED,
                 "recurring": RECURRING,
                 "options": options,
                 "labels": LABELS,

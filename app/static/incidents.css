@@ -344,6 +344,14 @@ dd {
 .path b {
   margin-right: 6px;
 }
+.path select {
+  max-width: 100%;
+  margin-left: auto;
+}
+.path .route {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
 .path a {
   background: white;
   border-radius: 6px;

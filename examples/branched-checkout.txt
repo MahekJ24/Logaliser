@@ -1,0 +1,12 @@
+2026-12-02T10:00:00.000Z INFO service=edge trace_id=checkout-alpha received checkout
+2026-12-02T10:00:00.040Z ERROR service=ledger trace_id=checkout-alpha request_id=order-a PostgreSQL could not extend file, no space left on device
+2026-12-02T10:00:00.053Z ERROR service=orders trace_id=checkout-alpha dependency=ledger span_id=orders-op parent_span_id=edge-op database write failed
+2026-12-02T10:00:00.070Z ERROR service=receipts trace_id=checkout-alpha request_id=order-a dependency=ledger POST /receipts 503 in 70ms
+2026-12-02T10:00:00.091Z ERROR service=edge trace_id=checkout-alpha request_id=order-a span_id=edge-op upstream=orders POST /checkout 502 in 91ms
+2026-12-02T10:00:00.096Z ERROR service=exports trace_id=checkout-alpha request_id=export-b dependency=orders GET /exports 500 in 96ms
+2026-12-02T10:00:01.020Z ERROR service=ledger trace_id=checkout-beta span_id=write-two parent_span_id=caller-two PostgreSQL could not extend file, no space left on device
+2026-12-02T10:00:01.040Z ERROR service=orders trace_id=checkout-beta span_id=caller-two parent_span_id=proxy-two dependency=ledger database write failed
+2026-12-02T10:00:01.071Z ERROR service=edge trace_id=checkout-beta span_id=proxy-two POST /checkout 503 in 71ms
+2026-12-02T10:00:02.010Z ERROR service=inventory trace_id=checkout-gamma span_id=stock-op parent_span_id=cart-op request failed
+2026-12-02T10:00:02.011Z ERROR service=pricing trace_id=checkout-gamma span_id=price-op parent_span_id=cart-op request failed
+2026-12-02T10:00:02.045Z ERROR service=cart trace_id=checkout-gamma span_id=cart-op POST /cart 500 in 45ms

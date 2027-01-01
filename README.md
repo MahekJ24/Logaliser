@@ -55,6 +55,18 @@ Choose **New investigation → Trace checkout → Offline rules** and run the [1
 
 Use **Why these links?** to check the observations. Switch to R1 to see a shared request without a failure path. **Show in event log** filters the table by the selected group. The labels are local to one investigation.
 
+### Follow two branches of a failure
+
+Select **New investigation → Trace branches → Offline rules** and run the [12-line sample](examples/branched-checkout.txt). Under **Cross-service requests**, switch between the branches and open the linked lines.
+
+| Trace | What to check |
+| --- | --- |
+| T1 | Ledger reports storage exhaustion at L2. One branch runs through orders to checkout (L3 → L5). The other reaches receipts (L4). Exports at L6 carries a conflicting request ID and stays separate. |
+| T2 | The same ledger → orders → edge sequence repeats. The edge identifies its failed child by span alone. **Service links across all requests** counts two distinct IDs for each repeated pair. |
+| T3 | Inventory and pricing both failed under the cart span. The caller names neither service. Check **Unlinked failures** to see why the engine leaves the cause open. |
+
+Each arrow follows the order in which failures were recorded. It points from a dependency to a caller. The [evidence rules](docs/offline-engine.md#cross-service-evidence) describe what the logs can establish.
+
 ### Analyze new server logs periodically
 
 The optional collector follows local files or uses read-only SFTP access. It saves offline reports to the same local database. Manual investigations work without any collector, SSH library or server connection.

@@ -4,6 +4,7 @@ import json
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from secrets import token_hex
 from typing import Literal
 
 import redis
@@ -66,14 +67,17 @@ def checkout(
 
     def failure(dependency, message, status, cause):
         if dependency:
-            event(trace, dependency, "ERROR", message)
-            event(
-                trace,
-                "checkout",
-                "ERROR",
-                "Order creation failed",
-                dependency=dependency,
-            )
+            child = {}
+            caller = {"dependency": dependency}
+            # Instrument two logical spans inside checkout. The Redis case
+            # deliberately omits the service name from the caller's record.
+            if x_exercise in ("redis", "query"):
+                caller["span_id"] = token_hex(8)
+                child = {"span_id": token_hex(8), "parent_span_id": caller["span_id"]}
+                if x_exercise == "redis":
+                    del caller["dependency"]
+            event(trace, dependency, "ERROR", message, **child)
+            event(trace, "checkout", "ERROR", "Order creation failed", **caller)
         else:
             event(trace, "checkout", "ERROR", message)
         # The lab models a brief error-handling delay. All timestamps are real.

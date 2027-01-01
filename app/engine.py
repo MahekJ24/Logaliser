@@ -13,7 +13,7 @@ from .actions import FAILED_ACTION
 from .incident import DEPLOY
 from .knowledge import KB, Category, Severity
 from .telemetry import elapsed
-from .tracing import Flow, compatible
+from .tracing import Flow, ServiceRelation, compatible
 
 if TYPE_CHECKING:
     from .analysis import Event
@@ -73,6 +73,7 @@ class Assessment(BaseModel):
     sample_reasons: dict[str, str] = {}
     links: list[Link] = []
     flows: list[Flow] = []
+    service_relations: list[ServiceRelation] = []
     extended_evidence: bool = False
 
 

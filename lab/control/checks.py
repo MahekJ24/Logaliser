@@ -280,6 +280,19 @@ def evaluate(step, code, outcome, reports, prior, after, web):
             if step.state == "recovering"
             else ["failure"] + ["impact"] * (len(path) - 1)
         )
+        if step.state != "recovering":
+            expected = {
+                "pool": ["dependency", "dependency"],
+                "redis": ["parent_span", "dependency"],
+                "query": ["both", "dependency"],
+                "exception": ["dependency"],
+            }[step.mode]
+            checks["relationship evidence"] = [
+                r.get("basis") for r in rows[1:]
+            ] == expected and all(
+                r.get("confidence") == "moderate" and (r.get("seconds") or 0) > 0
+                for r in rows[1:]
+            )
         checks["evidence links"] = (
             [r["kind"] for r in rows] == expected_kinds
             and [r["service"] for r in rows] == path[: len(expected_kinds)]

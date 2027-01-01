@@ -26,20 +26,54 @@ const names = {
   resolve: "Resolution",
   reopen: "Reopened",
 };
-function pathOf(events) {
-  // Only draw one verified chain. Independent branches stay in the timeline.
+function showPaths(panel, events) {
+  // Each target has one predecessor. Keep every terminal, including
+  // siblings attached to the same earlier batch and earlier recurrences.
   const byLine = new Map();
-  let tip;
+  const tips = new Map();
   for (const e of events) {
-    if (e.report) byLine.set(e.report + e.line, e);
-    if (!e.late && (e.kind === "impact" || e.kind === "failure")) tip = e;
+    if (e.late || !["failure", "impact"].includes(e.kind)) continue;
+    const key = e.report + e.line;
+    byLine.set(key, e);
+    tips.delete(e.previous_report + e.previous_line);
+    if (e.kind === "impact") tips.set(key, e);
   }
-  const chain = [];
-  while (tip) {
-    chain.unshift(tip);
-    tip = byLine.get(tip.previous_report + tip.previous_line);
+  if (!tips.size) return;
+  const path = el("div", "bar path");
+  const label = el("b", "", "Linked failures");
+  const choice = el("select");
+  choice.setAttribute("aria-label", "Choose a linked failure");
+  for (const [key, tip] of [...tips].reverse()) {
+    const option = el("option", "", tip.service + " · Batch " + tip.batch + " · " + tip.line);
+    option.value = key;
+    choice.append(option);
   }
-  return chain;
+  path.append(label, choice);
+  choice.hidden = tips.size === 1;
+  const route = el("div", "bar route");
+  route.setAttribute("aria-live", "polite");
+  path.append(route);
+  choice.onchange = () => {
+    const chain = [];
+    const seen = new Set();
+    let e = tips.get(choice.value);
+    while (e && !seen.has(e)) {
+      seen.add(e);
+      chain.push(e);
+      e = byLine.get(e.previous_report + e.previous_line);
+    }
+    route.replaceChildren();
+    for (const [i, row] of chain.reverse().entries()) {
+      if (i) route.append(el("span", "arrow", "→"));
+      const a = link(row.service, row.report, row.line);
+      a.title = "Batch " + row.batch + " · " + row.line + " · " + row.detail;
+      route.append(a);
+    }
+    const status = chain.at(-1).detail.match(/HTTP 5\d\d/);
+    if (status) route.append(el("span", "status", status[0]));
+  };
+  choice.onchange();
+  panel.append(path);
 }
 function clock(e) {
   if (!e.time) return "No time";
@@ -139,20 +173,7 @@ function showCase({ incident: item, activity }) {
         "Recovery observed. Verify sustained health before resolving.",
       ),
     );
-  const chain = pathOf(activity);
-  if (chain.length > 1) {
-    const path = el("div", "bar path");
-    path.append(el("b", "", "Failure path"));
-    for (const [i, e] of chain.entries()) {
-      if (i) path.append(el("span", "arrow", "→"));
-      const a = link(e.service, e.report, e.line);
-      a.title = e.detail;
-      path.append(a);
-    }
-    const status = chain.at(-1).detail.match(/HTTP 5\d\d/);
-    if (status) path.append(el("span", "status", status[0]));
-    panel.append(path);
-  }
+  showPaths(panel, activity);
   const caption = add(
     el("div", "bar caption"),
     el("h3", "", "Activity"),

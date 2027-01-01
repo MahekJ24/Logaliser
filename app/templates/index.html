@@ -132,8 +132,9 @@
 <div class="line"><h2>New investigation</h2><button class="close plain" aria-label="Close">×</button></div>
 <form id="job">
 <div class="line samples"><label class="upload">Choose file<input id="file" type="file" accept=".txt,.log,.jsonl"></label>
-<button type="button" id="example" class="plain">Use sample</button><button type="button" class="plain" id="recurring">Try recurring failure</button><button type="button" class="plain" id="linked">Trace checkout</button></div>
+<button type="button" id="example" class="plain">Use sample</button><button type="button" class="plain" id="recurring">Try recurring failure</button><button type="button" class="plain" id="linked">Trace checkout</button><button type="button" class="plain" id="branched">Trace branches</button></div>
 <textarea id="logs" required aria-label="Log input" placeholder="Paste text or JSON lines here…"></textarea>
+<template id="branchedData">{{branched}}</template>
 <template id="linkedData">{{linked}}</template>
 <template id="recurringData">{{recurring}}</template>
 <template id="exampleData">{{demo}}</template>
