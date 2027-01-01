@@ -19,9 +19,9 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import URL
 
+from . import ROOT as ROOT
 from .providers import Report
 
-ROOT = Path(__file__).resolve().parents[1]
 metadata = MetaData()
 reports = Table(
     "reports",
@@ -42,8 +42,12 @@ source_state = Table(
 )
 
 
+def database_path():
+    return Path(os.getenv("LOGALISER_DB", "data/logaliser.db"))
+
+
 def database(path=None):
-    path = Path(path or os.getenv("LOGALISER_DB", "data/logaliser.db"))
+    path = Path(path) if path is not None else database_path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     return create_engine(URL.create("sqlite", database=str(path)))
 

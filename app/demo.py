@@ -7,6 +7,10 @@ import uvicorn
 from .main import create_app
 
 
+def create_demo():
+    return create_app(demo=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8010)
@@ -15,7 +19,7 @@ def main():
         f"Open http://127.0.0.1:{args.port}/incidents for the offline demo.", flush=True
     )
     uvicorn.run(
-        create_app(demo=True),
+        create_demo(),
         host="127.0.0.1",
         port=args.port,
         access_log=False,

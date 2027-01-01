@@ -17,7 +17,16 @@ from .engine import NEGATIVE
 from .knowledge import KB
 from .storage import metadata, source_state
 from .telemetry import elapsed
-from .tracing import failure
+from .tracing import (
+    BASIS_TEXT,
+    Basis,
+    Match,
+    Observation,
+    cleared_by,
+    clears_failure,
+    failure,
+    relate,
+)
 
 cases = Table(
     "incidents",
@@ -36,18 +45,11 @@ activity = Table(
 )
 
 
-class Bridge(BaseModel):
+class Bridge(Observation):
     """Bounded recent failures in the private source checkpoint."""
 
-    token: str
-    request: str
-    parent: str
-    service: str
-    time: str
-    start: str
     case: str
     report: str
-    line: str
 
 
 class Change(BaseModel):
@@ -62,6 +64,9 @@ class Change(BaseModel):
     late: bool = False
     previous_report: str = ""
     previous_line: str = ""
+    basis: Basis | None = None
+    seconds: float | None = None
+    confidence: Literal["moderate", "limited"] | None = None
 
 
 class Incident(BaseModel):
@@ -279,12 +284,11 @@ def track(conn, cursor, report, report_id):
         if event.excluded:
             continue
         ctx = event.context
-        token = tokens.get(ctx.key, "")
-        request = tokens.get(ctx.request, "")
+        current = Observation.read(event, tokens)
         svc = event.service
         if not failure(event):
-            if token and event.http and 200 <= event.http.status < 300:
-                trail = [b for b in trail if (b.token, b.service) != (token, svc)]
+            if current.token and clears_failure(event) and not event.invalid_time:
+                trail = [b for b in trail if not cleared_by(b, current)]
             if event.time:
                 for item in by_service[svc]:
                     if matches_recovery(event, item):
@@ -296,46 +300,28 @@ def track(conn, cursor, report, report_id):
                         )
                         trail = [b for b in trail if b.case != item.id]
             continue
-        # A common ID without the name of the failed upstream is only context.
-        predecessor = None
-        if (
-            token
-            and ctx.dependency
-            and svc
-            and svc != ctx.dependency
-            and not event.invalid_time
+        eligible = current.token and svc and event.time and not event.invalid_time
+        match = (
+            relate(reversed(trail), current, ctx, continuous=True) if eligible else None
+        )
+        if isinstance(match, Match) and index[match.candidate.case].state in (
+            "open",
+            "investigating",
         ):
-            candidate = next(
-                (
-                    b
-                    for b in reversed(trail)
-                    if b.token == token and b.service == ctx.dependency
-                ),
-                None,
-            )
-            if candidate:
-                gap = elapsed(candidate.start, event.time)
-                delay = elapsed(candidate.time, event.time)
-                span = tokens.get(ctx.span, "")
-                if (
-                    gap is not None
-                    and gap <= 300
-                    and delay
-                    and not (
-                        candidate.request and request and candidate.request != request
-                    )
-                    and not (candidate.parent and span and candidate.parent != span)
-                    and index[candidate.case].state in ("open", "investigating")
-                ):
-                    predecessor = candidate
-        if predecessor:
+            predecessor = match.candidate
             item = index[predecessor.case]
+            current.request = current.request or predecessor.request
+            current.start = predecessor.start
             message = (
-                f"Failed {delay:g} s after {predecessor.service} on the same request."
+                f"Failed {match.seconds:g} s after {predecessor.service}. "
+                f"{BASIS_TEXT[match.basis]}."
             )
             if event.http:
                 message += f" HTTP {event.http.status}."
             change = record(item, event, "impact", message, predecessor)
+            change.basis = match.basis
+            change.seconds = match.seconds
+            change.confidence = "moderate" if ctx.trace else "limited"
         else:
             if event.http:
                 rule = "http " + event.http.route
@@ -358,20 +344,8 @@ def track(conn, cursor, report, report_id):
                 "critical" if event.critical else "high" if important else "medium"
             )
             change = record(item, event, "failure", title, severity=priority)
-        if token and svc and event.time and not event.invalid_time and not change.late:
-            trail.append(
-                Bridge(
-                    token=token,
-                    request=request or (predecessor.request if predecessor else ""),
-                    parent=tokens.get(ctx.parent, ""),
-                    service=svc,
-                    time=event.time,
-                    start=predecessor.start if predecessor else event.time,
-                    case=item.id,
-                    report=report_id,
-                    line=event.id,
-                )
-            )
+        if eligible and not change.late:
+            trail.append(Bridge(**current.model_dump(), case=item.id, report=report_id))
             trail = trail[-256:]
     cursor.trail = trail
     for key, updates in pending.items():

@@ -5,7 +5,7 @@ from secrets import token_hex
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
@@ -25,6 +25,24 @@ class SourceStatus(BaseModel):
     events: int = 0
     rotations: int = 0
     last_report: str | None = None
+    interval_seconds: int | None = None
+
+
+class SourceSummary(SourceStatus):
+    @computed_field
+    @property
+    def overdue(self) -> bool | None:
+        # Old checkpoints, interactive replays and --once have no ongoing schedule.
+        if not self.interval_seconds:
+            return None
+        try:
+            last = datetime.strptime(self.checked, "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=UTC
+            )
+        except ValueError:
+            return True
+        age = (datetime.now(UTC) - last).total_seconds()
+        return age > max(60, self.interval_seconds * 3) or age < -60
 
 
 class Cursor(SourceStatus):
@@ -38,10 +56,10 @@ class Cursor(SourceStatus):
     version: int = 0
 
 
-def summaries(store: Store) -> list[SourceStatus]:
+def summaries(store: Store) -> list[SourceSummary]:
     with store.engine.connect() as conn:
         rows = conn.execute(select(source_state.c.state).order_by(source_state.c.name))
-        result = [SourceStatus.model_validate(row.state) for row in rows]
+        result = [SourceSummary.model_validate(row.state) for row in rows]
         ids = [row.last_report for row in result if row.last_report]
         present = set(conn.scalars(select(reports.c.id).where(reports.c.id.in_(ids))))
         for row in result:

@@ -6,9 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.collect import Source, poll
-from app.main import DEMO, create_app
-from app.monitor import Action, board, detail, transition
-from app.sources import StaleCursor, checkpoint, commit_poll, summaries
+from app.main import BRANCHED, DEMO, create_app
+from app.monitor import Action, Change, board, detail, transition
+from app.sources import Cursor, StaleCursor, checkpoint, commit_poll, summaries
 from app.storage import StaleSelection, Store
 
 FULL = "2026-10-07T10:00:01Z ERROR service=ledger trace_id=private-id-12 request_id=job-123 parent_span_id=caller-123 no space left on device"
@@ -231,3 +231,90 @@ def test_late_dated_failure_cannot_reopen_recovery_or_bridge_into_another_reques
     assert not checkpoint(store, "web").trail
     append(NEXT.replace("10:00:02", "10:02:40"))
     assert len(board(store)) == 2
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_parallel_branches_conflicts_and_span_links_across_polls(stream, split):
+    store, _, _, append = stream
+    if split:
+        for line in BRANCHED.splitlines():
+            append(line)
+            store.engine.dispose()
+    else:
+        append(*BRANCHED.splitlines())
+    cases = {case.service: case for case in board(store)}
+    assert set(cases) == {"ledger", "exports", "inventory", "pricing", "cart"}
+    ledger = cases["ledger"]
+    assert (ledger.failures, ledger.impacts) == (2, 5)
+    rows = detail(store, ledger.id)["activity"]
+    assert [(r.service, r.basis, r.seconds) for r in rows if r.kind == "impact"] == [
+        ("orders", "dependency", 0.013),
+        ("receipts", "dependency", 0.03),
+        ("edge", "both", 0.038),
+        ("orders", "both", 0.02),
+        ("edge", "parent_span", 0.031),
+    ]
+    for i, j in [(0, 1), (0, 2), (1, 3), (4, 5), (5, 6)]:
+        assert (rows[j].previous_report, rows[j].previous_line) == (
+            rows[i].report,
+            rows[i].line,
+        )
+        assert rows[j].confidence == "moderate"
+    assert "caller-two" not in str(rows) + checkpoint(store, "web").model_dump_json()
+    if split:
+        assert store.delete(rows[1].report)
+        remaining = detail(store, ledger.id)
+        assert remaining["incident"]["impacts"] == 3
+        assert [r.service for r in remaining["activity"]] == [
+            "ledger",
+            "receipts",
+            "ledger",
+            "orders",
+            "edge",
+        ]
+
+
+@pytest.mark.parametrize(
+    ("retry", "expected"),
+    [
+        ("request_id=job-123 retry succeeded", 0),
+        ("request_id=job-999 retry succeeded", 1),
+        ("request_id=job-123 not recovered", 1),
+    ],
+)
+def test_clear_success_only_for_matching_request(stream, retry, expected):
+    store, _, _, append = stream
+    append(FULL)
+    append(
+        "2026-10-07T10:00:01.500Z INFO service=ledger trace_id=private-id-12 " + retry
+    )
+    append(NEXT)
+    assert sum(case.impacts for case in board(store)) == expected
+
+
+def test_request_fallback_without_trace_never_uses_parent_span(stream):
+    store, _, _, append = stream
+    append(
+        "10:00:00 ERROR service=data request_id=foo span_id=sub parent_span_id=top disk full"
+    )
+    append("10:00:01 ERROR service=job request_id=foo span_id=top task failed")
+    append("10:00:02 ERROR service=edge request_id=foo dependency=data GET /a 503")
+    cases = {case.service: case for case in board(store)}
+    assert set(cases) == {"data", "job"}
+    latest = detail(store, cases["data"].id)["activity"][-1]
+    assert (latest.basis, latest.confidence, latest.seconds) == (
+        "dependency",
+        "limited",
+        2,
+    )
+
+
+def test_legacy_bridge_needs_a_named_service_and_old_activity_remains_readable(stream):
+    store, _, _, append = stream
+    append(FULL)
+    state = checkpoint(store, "web").model_dump()
+    del state["trail"][0]["span"]
+    cursor = Cursor.model_validate(state)
+    assert cursor.trail[0].span == ""
+    old = Change.model_validate(dict(kind="impact", time="10:00:02", service="edge"))
+    assert old.basis is old.confidence is old.seconds is None

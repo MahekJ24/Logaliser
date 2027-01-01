@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Logaliser · Incident lab</title>
+<link rel="stylesheet" href="/lab.css">
+<script src="/lab.js" defer></script>
+</head>
+<body>
+<header>
+  <div class="wrap row">
+    <a class="brand" href="/"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Logaliser</a>
+    <span class="tag">Docker lab</span>
+    <a id="monitor" href="http://127.0.0.1:8020/incidents" target="_blank" rel="noopener">Incident monitor →</a>
+  </div>
+</header>
+<main class="wrap">
+  <div class="row title">
+    <div><p class="eyebrow">POST /checkout</p><h1>Incident lab</h1></div>
+    <div class="row controls"><button id="all" class="secondary" disabled>Run all</button><button id="next" disabled>Run next case →</button></div>
+  </div>
+  <p class="intro">Send a request through Nginx and FastAPI. Compare the response with the incident Logaliser detects from the logs.</p>
+  <div id="error" role="alert" hidden></div>
+  <section class="steps card" aria-label="Run progress">
+    <div class="row">
+      <div role="status" id="status">Connecting to lab…</div>
+      <div class="row totals"><strong id="passed"></strong><strong id="failed"></strong><span id="remaining"></span></div>
+    </div>
+    <div id="track"></div>
+  </section>
+  <div class="columns">
+    <section class="card results">
+      <div class="row caption"><h2>Test cases</h2><div class="row"><a href="/results.html" id="save" download="Logaliser-Lab-Results.html">Save report ↓</a><a id="json" href="/api/lab" download="logaliser-lab-results.json">JSON ↓</a></div></div>
+      <div id="list" aria-label="Select a case"></div>
+    </section>
+    <section id="details" class="card" aria-label="Case details">
+      <div class="row"><p id="number" class="eyebrow"></p><span id="badge"></span></div>
+      <h2 id="scenario"></h2><p id="description"></p>
+      <div class="comparison">
+        <section><h3>Expected</h3><b id="expectedCode"></b><p id="expected"></p></section>
+        <section><h3>Observed</h3><b id="actualCode"></b><p id="actual"></p></section>
+      </div>
+      <div id="measure"></div>
+      <div id="checks"></div>
+      <div class="row" id="links"></div>
+    </section>
+  </div>
+  <details class="guide"><summary>How to run and reset the lab</summary>
+    <p><b>Run next case</b> sends one fixed request. <b>Run all</b> continues in order while the tab stays open. The collector polls every 10 seconds. Use the incident monitor in another tab to inspect the evidence. Leave operator actions and history unchanged until the check finishes.</p>
+    <p>Only the lab stack receives this traffic. The PostgreSQL and Redis observations come from their clients inside the checkout app. The edge event comes from the Nginx access log.</p>
+    <p>Export your results first. To clear the disposable lab volumes and start again, run these commands from the repository root.</p>
+    <pre>docker compose -p logaliser-lab -f lab/compose.yaml down --volumes
+docker compose -p logaliser-lab -f lab/compose.yaml up --build --wait</pre>
+  </details>
+</main>
+</body>
+</html>
